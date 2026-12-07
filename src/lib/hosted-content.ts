@@ -40,7 +40,13 @@ export const REPO_TRACK_IDS: ReadonlySet<string> = new Set(["nepal_kathmandu", "
  * (`next.config.ts`, which names their folders). Never in a build, nor in a script (no NODE_ENV of "development").
  */
 const DEV_LISTED_IDS: ReadonlySet<string> = new Set(
-  process.env.NODE_ENV === "development" ? ["rwanda_official_short", "rwanda_official", "lc26", "lc25"] : []
+  process.env.NODE_ENV === "development"
+    ? ["rwanda_official_short", "rwanda_official", "lc26", "lc25"]
+    : // A build that proxies the LC26's and LC25's folders from librecorsa.org (vercel.json rewrites) lists those two
+      // cars: their models are plain (CC BY), so a build without the content key opens them
+      process.env.NEXT_PUBLIC_PROXIED_CARS === "1"
+      ? ["lc26", "lc25"]
+      : []
 );
 
 /** Whether this copy lists a car */

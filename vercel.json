@@ -2,7 +2,12 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci",
-  "buildCommand": "npm run build",
+  "buildCommand": "NEXT_PUBLIC_PROXIED_CARS=1 npm run build",
   "outputDirectory": "out",
-  "cleanUrls": true
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/cars/f12026/:path*", "destination": "https://librecorsa.org/cars/f12026/:path*" },
+    { "source": "/lc26/:path*", "destination": "https://librecorsa.org/lc26/:path*" },
+    { "source": "/cars/lc25/:path*", "destination": "https://librecorsa.org/cars/lc25/:path*" }
+  ]
 }
