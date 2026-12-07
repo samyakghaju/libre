@@ -1,0 +1,52 @@
+{
+  "id": "nepal_thapathali_thimi",
+  "name": "Thapathali–Thimi Sprint",
+  "layout": "Sprint stage",
+  "country": "Nepal",
+  "city": "Kathmandu Valley",
+  "description": "A one-way sprint across the Kathmandu Valley: from Maitighar and Thapathali past New Baneshwor, through Tinkune and Jadibuti, then east to the finish at Himchuli Academy in Madhyapur Thimi.",
+  "baseAltitudeM": 1300,
+  "roadWidthM": 12,
+  "pointToPoint": true,
+  "preStartM": 200,
+  "runOutM": 200,
+  "deadLegClearM": 250,
+  "route": "routes/thapathali-thimi.kml",
+  "landmarks": [
+    {
+      "name": "Thapathali",
+      "lat": 27.6915948,
+      "lon": 85.3201449
+    },
+    {
+      "name": "Maitighar",
+      "lat": 27.694506,
+      "lon": 85.3203502
+    },
+    {
+      "name": "New Baneshwor",
+      "lat": 27.6899076,
+      "lon": 85.3356591
+    },
+    {
+      "name": "Old Baneshwor",
+      "lat": 27.6906603,
+      "lon": 85.3360043
+    },
+    {
+      "name": "Tinkune",
+      "lat": 27.6852122,
+      "lon": 85.3486465
+    },
+    {
+      "name": "Jadibuti",
+      "lat": 27.6753786,
+      "lon": 85.3515761
+    },
+    {
+      "name": "Himchuli Academy",
+      "lat": 27.6878479,
+      "lon": 85.3821751
+    }
+  ]
+}

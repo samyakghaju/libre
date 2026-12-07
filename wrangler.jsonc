@@ -1,0 +1,117 @@
+// Nepal Racing on Cloudflare: the static export in ./out served from librecorsa.org.
+// Static files are served straight from Cloudflare's asset store. The Worker script (cloudflare/worker.js) only runs
+// for /__migrate, which carries a player's saved data over from the old GitHub Pages address, for /api (the online
+// side: room codes, connection servers, lap boards; cloudflare/api), and for paths with no static file: those are
+// looked up in the librecorsa-assets R2 bucket, where CI puts files over the 25 MiB asset limit.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "librecorsa",
+  "account_id": "e8e4c67fe1996448b0e6ab6238f31867",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/__migrate", "/api/*"]
+  },
+  "r2_buckets": [
+    { "binding": "LARGE_ASSETS", "bucket_name": "librecorsa-assets" },
+    // Ghost samples of the laps on the boards
+    { "binding": "GHOSTS", "bucket_name": "librecorsa-ghosts" }
+  ],
+  // The lap boards (cloudflare/api/board.ts). After changing cloudflare/migrations:
+  //   npx wrangler d1 migrations apply librecorsa-board --remote
+  "d1_databases": [
+    {
+      "binding": "BOARD_DB",
+      "database_name": "librecorsa-board",
+      "database_id": "25f4a169-a3fe-454b-995f-eb0509f4f56f",
+      "migrations_dir": "cloudflare/migrations"
+    },
+    // Player accounts (cloudflare/api/accounts): sign-ins, sessions, passkeys and cloud saves. No email is kept.
+    // After changing cloudflare/migrations-accounts:
+    //   npx wrangler d1 migrations apply librecorsa-accounts --remote
+    {
+      "binding": "ACCOUNTS_DB",
+      "database_name": "librecorsa-accounts",
+      "database_id": "c355c447-ad19-4bd4-bd9f-a00c1a327ea1",
+      "migrations_dir": "cloudflare/migrations-accounts"
+    }
+  ],
+  // Online switches, read by the game at run time (GET /api/config). Set one to "off" and deploy to turn that
+  // feature off for everyone: the game then falls back to what works without a server.
+  //   ONLINE_ROOMS  room codes are paired by this Worker (off: the public PeerJS broker pairs them, as before)
+  //   ONLINE_BOARD  the online lap boards (off: lap times stay in each player's browser)
+  //   ONLINE_RACES  scheduled races on this Worker's race server (off: no scheduled races; rooms are untouched)
+  //   ONLINE_USAGE  the anonymous usage counter: minutes driven per day, circuit, car, mode, country, and on their own
+  //                 input, kind of screen, weather, assists and build (off: nothing sent)
+  //   ONLINE_LIVE   the live count on the title screen: a tab with the game open holds one connection, pinged while in
+  //                 view (off: no connections, and the title screen shows the drivers to date alone)
+  //   ONLINE_ACCOUNTS  optional player accounts: sign in with Discord, Google, Steam or a passkey, names kept on the
+  //                 account, saves synced between devices (off: the driver key on each device, as before). Discord and
+  //                 Google show only once their secrets are set (DISCORD_CLIENT_ID/SECRET, GOOGLE_CLIENT_ID/SECRET)
+  // ANALYTICS_*: where Cloudflare's own numbers on the /admin page come from (cloudflare/api/analytics.ts), read with
+  // the secret CF_ANALYTICS_TOKEN (npx wrangler secret put CF_ANALYTICS_TOKEN). ANALYTICS_ZONE_ID is librecorsa.org's
+  // zone, for the site's traffic per day (the zone id on the domain's overview page in the dashboard)
+  "vars": {
+    "ONLINE_ROOMS": "on",
+    "ONLINE_BOARD": "on",
+    "ONLINE_RACES": "on",
+    "ONLINE_USAGE": "on",
+    "ONLINE_LIVE": "on",
+    "ONLINE_ACCOUNTS": "on",
+    // Online race control in the open races (cloudflare/api/race.ts): "log" judges and logs incidents for review in
+    // /admin and applies nothing; "enforce" applies its penalties, ghosts, pit trips and removals; "off" runs none.
+    // SAFETY_GHOSTS "on" (with STEWARD_MODE "enforce") races a driver under the safety rating's ghost line as a ghost.
+    // BLUE_FLAGS "on": race control warns, then gives 5 s to, a lapped car holding up the car lapping it, in "log" too
+    "STEWARD_MODE": "log",
+    "SAFETY_GHOSTS": "off",
+    "BLUE_FLAGS": "off",
+    "ANALYTICS_ACCOUNT_ID": "e8e4c67fe1996448b0e6ab6238f31867",
+    "ANALYTICS_D1_ID": "25f4a169-a3fe-454b-995f-eb0509f4f56f",
+    "ANALYTICS_ZONE_ID": "419e313480b2e43867440fdad85d0704"
+  },
+  // Private rooms: one small object per room code, asleep between messages (cloudflare/api/room.ts).
+  // Scheduled races: one object per race, which passes every car's state on while it runs (cloudflare/api/race.ts).
+  // The live count: one object that counts the tabs' connections pinged in the last minute, stores nothing (cloudflare/api/presence.ts)
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "RoomServer" },
+      { "name": "RACES", "class_name": "RaceServer" },
+      { "name": "PRESENCE", "class_name": "PresenceCounter" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RoomServer", "RaceServer"] },
+    { "tag": "v2", "new_sqlite_classes": ["PresenceCounter"] }
+  ],
+  // Room connections one address may open per minute; usage reports one address may send per minute; live count
+  // connections or heartbeats one address may send per minute (a tab sends one: a few tabs or players behind one address still count); admin
+  // requests, right key or not, and requests to paths the API doesn't serve (a page load of /admin makes two, a
+  // change of range one more); lap uploads and name changes, before the hourly count on the database
+  "ratelimits": [
+    { "name": "ROOM_LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+    { "name": "USAGE_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LIVE_LIMIT", "namespace_id": "1003", "simple": { "limit": 6, "period": 60 } },
+    { "name": "ADMIN_LIMIT", "namespace_id": "1004", "simple": { "limit": 20, "period": 60 } },
+    { "name": "BOARD_LIMIT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } },
+    { "name": "BADGES_LIMIT", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } },
+    { "name": "PROFILE_LIMIT", "namespace_id": "1007", "simple": { "limit": 60, "period": 60 } },
+    // Sign-ins, link codes and passkey ceremonies one address may start per minute; cloud save reads and writes
+    { "name": "AUTH_LIMIT", "namespace_id": "1008", "simple": { "limit": 20, "period": 60 } },
+    { "name": "SAVE_LIMIT", "namespace_id": "1009", "simple": { "limit": 60, "period": 60 } },
+    // Public stats reads per address per minute (/api/stats, /api/stats/circuit, /api/stats/popular, /api/stats/totals, /api/stats/public)
+    { "name": "STATS_LIMIT", "namespace_id": "1010", "simple": { "limit": 30, "period": 60 } }
+  ],
+  // Every ten minutes the usage reports waiting are added into the day's totals (cloudflare/api/usage.ts rollUpUsage)
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // Workers caching: the circuit GLBs from R2 are kept at the edge, tiered, with byte ranges served from the cache
+  "cache": { "enabled": true },
+  // Workers Logs: what the code logs (refused laps, errors) is kept; the log Cloudflare writes for every request is not.
+  // The race servers' messages alone were tens of millions of those a day, and logs are billed by volume
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "routes": [{ "pattern": "librecorsa.org", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

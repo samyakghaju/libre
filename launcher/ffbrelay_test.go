@@ -1,0 +1,566 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// fakeFfbHelperEnv makes the test binary stand in for FfbHelper.exe (TestMain): "ok" opens a Simagic Alpha EVO that
+// refuses its autocentre property with ERROR_BUSY and takes force, saying each line it gets; "busy" finds the wheel
+// held by another program and quits
+const fakeFfbHelperEnv = "LIBRECORSA_FAKE_FFB_HELPER"
+
+func fakeFfbHelper(scenario string) int {
+	switch scenario {
+	case "busy":
+		fmt.Println(`STATUS {"ok":false,"device":"X","axes":0,"error":"No device took a force-feedback effect (X: Acquire failed (0x800700AA))."}`)
+		return 1
+	case "ok":
+		fmt.Println("LOG The wheel refused SetProperty(autocentre) (0x800700AA); carrying on. If the rim pulls to the centre by itself, turn the centring spring off in the wheel's own software")
+		fmt.Println(`STATUS {"ok":true,"device":"SIMAGIC Alpha EVO Wheelbase","axes":1,"error":null}`)
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			fmt.Println("LOG got " + sc.Text())
+			if sc.Text() == "Q" {
+				return 0
+			}
+		}
+		return 0
+	}
+	return 2
+}
+
+// The cases the Node bridge is checked on too (scripts/verify/verify-ffb-bridge.ts)
+func TestFfbSharedCases(t *testing.T) {
+	b, err := os.ReadFile("../scripts/ffb-bridge/bridge-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Origins []struct {
+			Raw  string  `json:"raw"`
+			Want *string `json:"want"`
+		} `json:"origins"`
+		AllowList []struct {
+			Raw      string   `json:"raw"`
+			Origins  []string `json:"origins"`
+			Rejected []string `json:"rejected"`
+		} `json:"allowList"`
+		Allowed []struct {
+			Allow, Origin string
+			Want          bool
+		} `json:"allowed"`
+		Codes []struct {
+			Status      helperStatus `json:"status"`
+			Code        string       `json:"code"`
+			BusyWording bool         `json:"busyWording"`
+		} `json:"codes"`
+		Notes []struct {
+			Line     string `json:"line"`
+			Optional bool   `json:"optional"`
+		} `json:"notes"`
+		Lines []struct {
+			Msg  any     `json:"msg"`
+			Line *string `json:"line"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases.Origins {
+		got, ok := normaliseOrigin(c.Raw)
+		if (c.Want == nil) == ok || (ok && got != *c.Want) {
+			t.Errorf("normaliseOrigin(%q) = %q, %v", c.Raw, got, ok)
+		}
+	}
+	for _, c := range cases.AllowList {
+		o, r := parseAllowedOrigins(c.Raw)
+		if fmt.Sprint(o) != fmt.Sprint(c.Origins) || fmt.Sprint(r) != fmt.Sprint(c.Rejected) {
+			t.Errorf("parseAllowedOrigins(%q) = %v, %v", c.Raw, o, r)
+		}
+	}
+	for _, c := range cases.Allowed {
+		allowed, _ := parseAllowedOrigins(c.Allow)
+		if originAllowed(c.Origin, allowed) != c.Want {
+			t.Errorf("originAllowed(%q) with %q: want %v", c.Origin, c.Allow, c.Want)
+		}
+	}
+	for _, c := range cases.Codes {
+		s := statusForPage(c.Status)
+		if s.Code != c.Code || s.Host != "launcher" || s.Type != "status" {
+			t.Errorf("%v: %+v, want code %s", c.Status.Error, s, c.Code)
+		}
+		want := c.Status.Error
+		if c.BusyWording {
+			want = strPtr(wheelBusyMessage)
+		}
+		if (want == nil) != (s.Error == nil) || (want != nil && *want != *s.Error) {
+			t.Errorf("%v: error sent %v", c.Status.Error, s.Error)
+		}
+	}
+	for _, c := range cases.Notes {
+		if isOptionalPropertyNote(c.Line) != c.Optional {
+			t.Errorf("isOptionalPropertyNote(%q) != %v", c.Line, c.Optional)
+		}
+	}
+	for _, c := range cases.Lines {
+		got, ok := helperLineOf(c.Msg)
+		if (c.Line == nil) == ok || (ok && got != *c.Line) {
+			t.Errorf("helperLineOf(%v) = %q, %v", c.Msg, got, ok)
+		}
+	}
+}
+
+func TestFfbHelperTiming(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	if !mayStartHelper(t0, time.Time{}, false) || mayStartHelper(t0.Add(2*time.Second), t0, false) || !mayStartHelper(t0.Add(helperRetry), t0, false) {
+		t.Error("a force waits out helperRetry after a failure, and only then")
+	}
+	if !mayStartHelper(t0.Add(2*time.Second), t0, true) {
+		t.Error("Test direction tries at once")
+	}
+	hold := t0.Add(testHold)
+	if shouldRelease(t0.Add(helperIdle+500*time.Millisecond), time.Time{}, hold) || !shouldRelease(hold, time.Time{}, hold) {
+		t.Error("a direction test holds the wheel through its pulls, and no longer")
+	}
+}
+
+// ---- The relay, served on a free port with a stand-in helper
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+type logBook struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logBook) logf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+
+func (l *logBook) has(part string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.lines {
+		if strings.Contains(s, part) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *logBook) waitFor(t *testing.T, part string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if l.has(part) {
+			return
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t.Fatalf("log never said %q:\n%s", part, strings.Join(l.lines, "\n"))
+}
+
+type relayRig struct {
+	r      *ffbRelay
+	addr   string
+	log    *logBook
+	clock  *fakeClock
+	starts atomic.Int32
+}
+
+// newRelayRig serves a relay with the stand-in helper in `scenario` ("" for none: telemetry only)
+func newRelayRig(t *testing.T, allow, scenario string) *relayRig {
+	rig := &relayRig{log: &logBook{}, clock: &fakeClock{t: time.Unix(5000, 0)}}
+	var cmd func() (*exec.Cmd, error)
+	var none *helperStatus
+	if scenario == "" {
+		none = &helperStatus{Error: strPtr(telemetryOnlyMessage)}
+	} else {
+		cmd = func() (*exec.Cmd, error) {
+			rig.starts.Add(1)
+			c := exec.Command(os.Args[0])
+			c.Env = append(os.Environ(), fakeFfbHelperEnv+"="+scenario)
+			return c, nil
+		}
+	}
+	rig.r = newFfbRelay(allow, "", cmd, none, rig.log.logf)
+	rig.r.now = rig.clock.now
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.addr = ln.Addr().String()
+	go rig.r.serve(ln)
+	t.Cleanup(rig.r.close)
+	for !rig.r.running() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return rig
+}
+
+// testPage is the game's side of the socket
+type testPage struct {
+	conn net.Conn
+	in   *bufio.Reader
+}
+
+// maskedFrame is a text frame as a browser sends it
+func maskedFrame(text string) []byte {
+	p := []byte(text)
+	head := []byte{0x81}
+	if len(p) < 126 {
+		head = append(head, 0x80|byte(len(p)))
+	} else {
+		head = append(head, 0x80|126, byte(len(p)>>8), byte(len(p)))
+	}
+	mask := []byte{1, 2, 3, 4}
+	out := append(head, mask...)
+	for i, b := range p {
+		out = append(out, b^mask[i&3])
+	}
+	return out
+}
+
+// openPage connects from origin; extra goes out in the same write as the handshake
+func openPage(t *testing.T, addr, origin string, extra []byte) (*testPage, int) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	req := "GET / HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+	if origin != "" {
+		req += "Origin: " + origin + "\r\n"
+	}
+	if _, err := conn.Write(append([]byte(req+"\r\n"), extra...)); err != nil {
+		t.Fatal(err)
+	}
+	in := bufio.NewReader(conn)
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err := http.ReadResponse(in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		res.Body.Close()
+		return nil, res.StatusCode
+	}
+	if res.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+		t.Errorf("accept = %q", res.Header.Get("Sec-WebSocket-Accept"))
+	}
+	return &testPage{conn: conn, in: in}, res.StatusCode
+}
+
+func (p *testPage) send(t *testing.T, text string) {
+	t.Helper()
+	if _, err := p.conn.Write(maskedFrame(text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// next reads the relay's next text frame as JSON
+func (p *testPage) next(t *testing.T) map[string]any {
+	t.Helper()
+	for {
+		p.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var head [2]byte
+		if _, err := ioReadFull(p.in, head[:]); err != nil {
+			t.Fatalf("reading the relay: %v", err)
+		}
+		n := int(head[1] & 0x7f)
+		if n == 126 {
+			var ext [2]byte
+			ioReadFull(p.in, ext[:])
+			n = int(binary.BigEndian.Uint16(ext[:]))
+		}
+		payload := make([]byte, n)
+		ioReadFull(p.in, payload)
+		if head[0]&0x0f != 0x1 {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(payload, &m); err != nil {
+			t.Fatalf("frame %q: %v", payload, err)
+		}
+		return m
+	}
+}
+
+// waitCode reads statuses until one has code
+func (p *testPage) waitCode(t *testing.T, code string) map[string]any {
+	t.Helper()
+	for {
+		m := p.next(t)
+		if m["type"] == "status" && m["code"] == code {
+			return m
+		}
+	}
+}
+
+func ioReadFull(r *bufio.Reader, b []byte) (int, error) {
+	n := 0
+	for n < len(b) {
+		k, err := r.Read(b[n:])
+		n += k
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+func TestFfbRelayOrigins(t *testing.T) {
+	rig := newRelayRig(t, "https://librecorsa.org/", "")
+	if !rig.log.has("Pages it takes: pages on this PC (localhost, 127.0.0.1), https://librecorsa.org.") {
+		t.Errorf("start log: %v", rig.log.lines)
+	}
+	if _, status := openPage(t, rig.addr, "https://evil.example", nil); status != http.StatusForbidden {
+		t.Errorf("another site: %d", status)
+	}
+	rig.log.waitFor(t, "FFB_ALLOW_ORIGIN=https://evil.example")
+	if _, status := openPage(t, rig.addr, "", nil); status != http.StatusForbidden {
+		t.Errorf("no origin: %d", status)
+	}
+	for _, origin := range []string{"https://librecorsa.org", "http://127.0.0.1:47826"} {
+		page, status := openPage(t, rig.addr, origin, nil)
+		if status != http.StatusSwitchingProtocols {
+			t.Fatalf("%s: %d", origin, status)
+		}
+		first := page.next(t)
+		if first["type"] != "status" || first["host"] != "launcher" || first["code"] != "telemetryOnly" {
+			t.Errorf("%s: first frame %v", origin, first)
+		}
+	}
+}
+
+// The app's relay takes the website with no FFB_ALLOW_ORIGIN, and an FFB_ALLOW_ORIGIN adds to it
+func TestAppAllowedOrigins(t *testing.T) {
+	allowed, rejected := parseAllowedOrigins(appAllowedOrigins + ",")
+	if len(rejected) != 0 {
+		t.Fatalf("rejected %v", rejected)
+	}
+	for _, origin := range []string{"https://librecorsa.org", "https://www.librecorsa.org", "http://127.0.0.1:47826"} {
+		if !originAllowed(origin, allowed) {
+			t.Errorf("%s refused", origin)
+		}
+	}
+	if originAllowed("https://librecorsa.com", allowed) {
+		t.Error("a look-alike site taken")
+	}
+	more, _ := parseAllowedOrigins(appAllowedOrigins + "," + "https://example.org/")
+	if !originAllowed("https://example.org", more) || !originAllowed("https://librecorsa.org", more) {
+		t.Errorf("FFB_ALLOW_ORIGIN should add to the website: %v", more)
+	}
+}
+
+// A Simagic Alpha EVO refuses its autocentre property with ERROR_BUSY and still takes force: the page sees it driven,
+// never busy, and ABS reaches the helper
+func TestFfbRelayDrivesWheel(t *testing.T) {
+	rig := newRelayRig(t, "", "ok")
+	page, _ := openPage(t, rig.addr, "http://127.0.0.1:47826", nil)
+	if m := page.next(t); m["code"] != "waiting" || m["error"] != nil {
+		t.Fatalf("before force: %v", m)
+	}
+	page.send(t, `{"t":"f","f":0.5,"k":0,"a":0.4,"s":[0.25,-0.5]}`)
+	page.waitCode(t, "opening")
+	m := page.waitCode(t, "driving")
+	if m["device"] != "SIMAGIC Alpha EVO Wheelbase" || m["error"] != nil {
+		t.Errorf("driving: %v", m)
+	}
+	rig.log.waitFor(t, "Note: The wheel refused SetProperty(autocentre) (0x800700AA)")
+	rig.log.waitFor(t, "got F 0.5000 0.000 0.400 0.2500 -0.5000")
+	page.send(t, `{"t":"test","inv":true}`)
+	rig.log.waitFor(t, "got T -1")
+	if rig.log.has(wheelBusyMessage) {
+		t.Error("the autocentre note was taken for a busy wheel")
+	}
+	// The page goes: the helper is told to zero the force
+	page.conn.Close()
+	rig.log.waitFor(t, "got Z")
+}
+
+// Another program holds the wheel: busy, worded with the real menu path; a force waits out the retry, a test doesn't
+func TestFfbRelayBusyWheel(t *testing.T) {
+	rig := newRelayRig(t, "", "busy")
+	page, _ := openPage(t, rig.addr, "http://localhost:3000", nil)
+	page.next(t)
+	page.send(t, `{"t":"f","f":0.1}`)
+	m := page.waitCode(t, "busy")
+	if m["error"] != wheelBusyMessage || strings.Contains(wheelBusyMessage, "--telemetry-only") {
+		t.Errorf("busy: %v", m)
+	}
+	rig.log.waitFor(t, "Force feedback helper exited (1)")
+	page.send(t, `{"t":"f","f":0.1}`)
+	time.Sleep(100 * time.Millisecond)
+	if n := rig.starts.Load(); n != 1 {
+		t.Errorf("a force right after the failure started the helper again (%d starts)", n)
+	}
+	page.send(t, `{"t":"test"}`)
+	page.waitCode(t, "opening")
+	if n := rig.starts.Load(); n != 2 {
+		t.Errorf("Test direction didn't try again (%d starts)", n)
+	}
+}
+
+// No force for helperIdle: the wheel is let go, unless a direction test holds it
+func TestFfbRelayLetsGo(t *testing.T) {
+	rig := newRelayRig(t, "", "ok")
+	page, _ := openPage(t, rig.addr, "http://127.0.0.1:47826", nil)
+	page.next(t)
+	page.send(t, `{"t":"test"}`)
+	page.waitCode(t, "driving")
+	rig.clock.add(helperIdle + time.Second)
+	rig.r.tick()
+	time.Sleep(100 * time.Millisecond)
+	if rig.log.has("got Q") {
+		t.Fatal("let go of the wheel mid-test")
+	}
+	rig.clock.add(testHold)
+	rig.r.tick()
+	rig.log.waitFor(t, "got Q")
+	page.waitCode(t, "waiting")
+	rig.log.waitFor(t, "Let go of the wheel")
+	// The next force opens it again
+	page.send(t, `{"t":"f","f":0.2}`)
+	page.waitCode(t, "driving")
+	if n := rig.starts.Load(); n != 2 {
+		t.Errorf("%d starts", n)
+	}
+}
+
+// One sim at a time: a new tab takes over and the old one is told
+func TestFfbRelayReplaced(t *testing.T) {
+	rig := newRelayRig(t, "", "")
+	first, _ := openPage(t, rig.addr, "http://127.0.0.1:47826", nil)
+	first.next(t)
+	second, _ := openPage(t, rig.addr, "http://127.0.0.1:47826", nil)
+	second.next(t)
+	if m := first.next(t); m["type"] != "replaced" {
+		t.Errorf("first tab got %v", m)
+	}
+}
+
+// Telemetry goes out as the page wrote it, even when its first packet comes in the handshake's own packet
+func TestFfbRelayTelemetry(t *testing.T) {
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	port := udp.LocalAddr().(*net.UDPAddr).Port
+	if port < 1024 {
+		t.Skip("no unprivileged UDP port")
+	}
+	rig := newRelayRig(t, "", "")
+	packet := `{"speed":51.5,"gear":3,"abs":true}`
+	page, _ := openPage(t, rig.addr, "http://127.0.0.1:47826", maskedFrame(fmt.Sprintf(`{"t":"tel","port":%d,"d":%s}`, port, packet)))
+	page.next(t)
+	udp.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 2048)
+	n, _, err := udp.ReadFromUDP(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf[:n], []byte(packet)) {
+		t.Errorf("datagram %q, want %q", buf[:n], packet)
+	}
+	// A privileged port, or a packet that isn't an object, goes nowhere
+	page.send(t, `{"t":"tel","port":80,"d":{}}`)
+	page.send(t, fmt.Sprintf(`{"t":"tel","port":%d,"d":[1]}`, port))
+	udp.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if n, _, err := udp.ReadFromUDP(buf); err == nil {
+		t.Errorf("unexpected datagram %q", buf[:n])
+	}
+}
+
+func TestTelemetryHost(t *testing.T) {
+	quiet := func(string, ...any) {}
+	for raw, want := range map[string]string{"": "127.0.0.1", "192.168.1.30": "192.168.1.30", "10.0.0.2": "10.0.0.2", "172.20.0.1": "172.20.0.1", "8.8.8.8": "127.0.0.1", "example.com": "127.0.0.1", "192.168.1.300": "127.0.0.1"} {
+		if got := telemetryHost(raw, quiet); got != want {
+			t.Errorf("telemetryHost(%q) = %q", raw, got)
+		}
+	}
+}
+
+// A release's built helper first, else its source; in a clone the repository's source
+func TestFfbHelperFiles(t *testing.T) {
+	dir := t.TempDir()
+	if exe, src := ffbHelperFiles(dir, false); exe != "" || src != "" {
+		t.Errorf("empty release: %q %q", exe, src)
+	}
+	os.Mkdir(dir+"/ffb", 0o755)
+	os.WriteFile(dir+"/ffb/FfbHelper.cs", []byte("class P {}"), 0o644)
+	if exe, src := ffbHelperFiles(dir, false); exe != "" || !strings.HasSuffix(src, "FfbHelper.cs") {
+		t.Errorf("source only: %q %q", exe, src)
+	}
+	os.WriteFile(dir+"/ffb/FfbHelper.exe", []byte("MZ"), 0o644)
+	if exe, _ := ffbHelperFiles(dir, false); !strings.HasSuffix(exe, "FfbHelper.exe") {
+		t.Errorf("built: %q", exe)
+	}
+	if _, src := ffbHelperFiles("", true); !strings.HasSuffix(src, "scripts/ffb-bridge/FfbHelper.cs") && !strings.HasSuffix(src, `scripts\ffb-bridge\FfbHelper.cs`) {
+		t.Errorf("clone: %q", src)
+	}
+	if findCsc(dir) != "" {
+		t.Error("csc found in an empty folder")
+	}
+}
+
+// The identity says the app runs the bridge only while the relay has the port
+func TestIdentityFfb(t *testing.T) {
+	s := &server{session: newSession(47826)}
+	ask := func() map[string]any {
+		w := &httpRecorder{header: http.Header{}}
+		s.serveIdentity(w, &http.Request{Header: http.Header{}})
+		var id map[string]any
+		json.Unmarshal(w.body.Bytes(), &id)
+		return id
+	}
+	if _, ok := ask()["ffb"]; ok {
+		t.Error("ffb without a relay")
+	}
+	on := false
+	s.ffb = func() bool { return on }
+	if _, ok := ask()["ffb"]; ok {
+		t.Error("ffb while the port is another program's")
+	}
+	on = true
+	if ask()["ffb"] != true {
+		t.Error("no ffb while the relay listens")
+	}
+}
+
+type httpRecorder struct {
+	header http.Header
+	body   bytes.Buffer
+}
+
+func (w *httpRecorder) Header() http.Header         { return w.header }
+func (w *httpRecorder) Write(b []byte) (int, error) { return w.body.Write(b) }
+func (w *httpRecorder) WriteHeader(int)             {}

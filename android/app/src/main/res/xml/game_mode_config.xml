@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ Game Mode (https://developer.android.com/games/optimize/adpf/gamemode).
+    This TWA shell does not query GameManager.getGameMode() itself; leaving both attributes false
+    allows Android and OEM Game Mode interventions to apply instead of disabling them.
+-->
+<game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsPerformanceGameMode="false"
+    android:supportsBatteryGameMode="false" />

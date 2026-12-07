@@ -1,0 +1,63 @@
+{
+  "packageId": "org.librecorsa.app",
+  "host": "librecorsa.org",
+  "name": "Nepal Racing",
+  "launcherName": "Nepal Racing",
+  "display": "fullscreen-sticky",
+  "themeColor": "#060B1D",
+  "themeColorDark": "#060B1D",
+  "navigationColor": "#060B1D",
+  "navigationColorDark": "#060B1D",
+  "navigationDividerColor": "#060B1D",
+  "navigationDividerColorDark": "#060B1D",
+  "backgroundColor": "#060B1D",
+  "enableNotifications": false,
+  "startUrl": "/play",
+  "iconUrl": "https://librecorsa.org/branding/icon-512.png",
+  "maskableIconUrl": "https://librecorsa.org/branding/icon-maskable-512.png",
+  "monochromeIconUrl": "https://librecorsa.org/branding/icon-monochrome-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "../../_android-signing/librecorsa-upload.jks",
+    "alias": "upload"
+  },
+  "appVersionName": "0.2.0",
+  "appVersionCode": 2,
+  "shortcuts": [
+    {
+      "name": "Drive",
+      "shortName": "Drive",
+      "url": "https://librecorsa.org/play",
+      "chosenIconUrl": "https://librecorsa.org/branding/icon-192.png"
+    },
+    {
+      "name": "Weekly & Boards",
+      "shortName": "Boards",
+      "url": "https://librecorsa.org/",
+      "chosenIconUrl": "https://librecorsa.org/branding/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://librecorsa.org/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://librecorsa.org/",
+  "minSdkVersion": 24,
+  "orientation": "landscape",
+  "fingerprints": [
+    {
+      "name": "upload",
+      "value": "E0:C1:29:35:79:69:C0:83:B6:C6:19:EF:28:F7:11:1B:B6:3E:6B:91:05:FA:91:31:89:57:37:57:58:6C:FE:29"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "displayOverride": [],
+  "appVersion": "0.2.0"
+}

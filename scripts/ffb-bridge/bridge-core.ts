@@ -1,0 +1,168 @@
+/**
+ * The force-feedback bridge's rules, free of sockets and processes: which pages may connect, what a line from the wheel
+ * helper (FfbHelper.cs) means, and the status the page is sent. `npm run ffb` (ffb-bridge.ts) runs on them, the
+ * desktop app's relay (launcher/ffbrelay.go) follows the same rules and protocol, and
+ * scripts/verify/verify-ffb-bridge.ts checks them.
+ */
+
+/** The port the game looks for the bridge on (src/lib/input/wheel-ffb.ts FFB_BRIDGE_PORT) */
+export const BRIDGE_PORT = 18500;
+
+/** HRESULT_FROM_WIN32(ERROR_BUSY): DirectInput's answer when another program holds the wheel */
+export const WHEEL_BUSY_HR = "0x800700AA";
+/** DIERR_OTHERAPPHASPRIO, as the helper words it: another program has the wheel's force feedback */
+const OTHER_APP = "another program has the wheel's force feedback";
+
+/**
+ * What the bridge says about the wheel, as a code the game puts in the player's language (setup.bridge.codes):
+ * - driving: the wheel takes force
+ * - waiting: no force from the game yet, or the wheel was let go after it stopped
+ * - opening: the helper is opening the wheel
+ * - telemetryOnly: started with --telemetry-only, or not on Windows: no force feedback through the bridge
+ * - busy: another program holds the wheel's force feedback
+ * - noWheel: no force-feedback wheel (or none matching --device)
+ * - refused: the wheel took no constant-force effect
+ * - lost: the wheel stopped taking force while driving (unplugged, taken); the helper retries
+ * - stopped: the helper quit for another reason
+ */
+export type BridgeCode = "driving" | "waiting" | "opening" | "telemetryOnly" | "busy" | "noWheel" | "refused" | "lost" | "stopped";
+
+/** A STATUS line of the helper (`STATUS {json}`) */
+export interface HelperStatus {
+  ok: boolean;
+  device: string | null;
+  axes: number;
+  error: string | null;
+}
+
+/** What the page is sent: the helper's status (English `error` for older pages) and its code */
+export interface BridgeStatus extends HelperStatus {
+  code: BridgeCode;
+}
+
+/** The English line for the busy wheel, which older pages show as it is (newer ones show setup.bridge.codes.busy) */
+export const WHEEL_BUSY_MESSAGE =
+  "The wheel is busy: another program holds its force feedback (another sim, the wheel's own software, or a browser " +
+  "tab driving it under Force feedback → Connection → Browser connection). Close it; the bridge tries again by itself";
+export const TELEMETRY_ONLY_MESSAGE = "Telemetry only: no force feedback through the bridge";
+
+/** The code for a status line of the helper */
+export function codeOfStatus(s: HelperStatus): BridgeCode {
+  if (s.ok) return "driving";
+  const e = s.error ?? "";
+  if (!e) return "waiting";
+  if (e.includes(WHEEL_BUSY_HR) || e.includes(OTHER_APP)) return "busy";
+  if (e === "Opening the wheel") return "opening";
+  if (e.startsWith("No force-feedback wheel found") || e.startsWith("No force-feedback device matches")) return "noWheel";
+  if (e.startsWith("No device took a force-feedback effect")) return "refused";
+  if (e.startsWith("Lost the wheel")) return "lost";
+  if (e.startsWith("Telemetry only")) return "telemetryOnly";
+  return "stopped";
+}
+
+/** The status the page is sent for a helper status: busy worded for older pages too */
+export function bridgeStatus(s: HelperStatus): BridgeStatus {
+  const code = codeOfStatus(s);
+  return { ...s, error: code === "busy" ? WHEEL_BUSY_MESSAGE : s.error, code };
+}
+
+/**
+ * A LOG line the helper writes when the wheel refuses an optional property (the centring spring, the device gain)
+ * and it carries on. Some drivers answer that with ERROR_BUSY even though the wheel then takes force (a Simagic Alpha
+ * EVO refuses the autocentre property so): it is a note in the bridge's log, never a warning in the game.
+ */
+export function isOptionalPropertyNote(line: string): boolean {
+  return line.startsWith("The wheel refused SetProperty(");
+}
+
+// ---- Origins
+
+/**
+ * An origin as a browser sends it in its Origin header (scheme://host[:port], lower case, default port left out, no
+ * path or trailing slash), from what a player may type: "https://librecorsa.org/", " HTTPS://LibreCorsa.org ",
+ * "librecorsa.org" (https assumed), quoted or not. Null when it can't be one.
+ */
+export function normaliseOrigin(raw: string): string | null {
+  let s = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!s) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (!u.hostname) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** FFB_ALLOW_ORIGIN (commas, semicolons or spaces between origins) as origins, and what could not be read as one */
+export function parseAllowedOrigins(raw: string | undefined): { origins: string[]; rejected: string[] } {
+  const origins: string[] = [];
+  const rejected: string[] = [];
+  for (const part of (raw ?? "").split(/[,;\s]+/)) {
+    if (!part.trim()) continue;
+    const o = normaliseOrigin(part);
+    if (o === null) rejected.push(part.trim());
+    else if (!origins.includes(o)) origins.push(o);
+  }
+  return { origins, rejected };
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether a page of `origin` may connect: one served from this PC, or one of `allowed` */
+export function originAllowed(origin: string | undefined, allowed: readonly string[]): boolean {
+  if (!origin) return false;
+  const o = normaliseOrigin(origin);
+  if (o === null) return false;
+  if (allowed.includes(o)) return true;
+  try {
+    return LOOPBACK_HOSTS.has(new URL(o).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The pages the bridge takes, for its log: this PC's own and the allowed ones */
+export function describeAllowed(allowed: readonly string[]): string {
+  return ["pages on this PC (localhost, 127.0.0.1)", ...allowed].join(", ");
+}
+
+// ---- The page's messages
+
+/** One message from the page, as a line for the helper (null: not one for it) */
+export function helperLineOf(msg: unknown): string | null {
+  if (typeof msg !== "object" || msg === null) return null;
+  const m = msg as { t?: unknown; f?: unknown; k?: unknown; a?: unknown; s?: unknown; inv?: unknown };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  if (m.t === "f") {
+    const sub = Array.isArray(m.s) && m.s.length > 0 ? " " + m.s.slice(0, 16).map((v) => num(v).toFixed(4)).join(" ") : "";
+    return `F ${num(m.f).toFixed(4)} ${num(m.k).toFixed(3)} ${num(m.a).toFixed(3)}${sub}`;
+  }
+  if (m.t === "test") return m.inv === true ? "T -1" : "T 1";
+  return null;
+}
+
+/** After the helper failed, the next force from the page opens the wheel again once this long has passed (ms) */
+export const HELPER_RETRY_MS = 10_000;
+/**
+ * No force from the page for this long (ms) and the helper is stopped, which lets go of the wheel: the page switched to
+ * WebHID force feedback, switched force feedback off, or closed. The next force opens the wheel again
+ */
+export const HELPER_IDLE_MS = 3000;
+/**
+ * A direction test keeps the wheel open this long (ms) after the press, with no force from the page: the helper opens
+ * the wheel first (it reads the test once the wheel is open), then pulls for 2.3 s
+ */
+export const TEST_HOLD_MS = 8000;
+
+/**
+ * Whether the helper may start now: a force waits HELPER_RETRY_MS after a failure, so a busy wheel isn't hammered, but
+ * a press of Test direction tries at once (the player has just closed the other program)
+ */
+export const mayStartHelper = (nowMs: number, failedAtMs: number, test: boolean): boolean => test || nowMs - failedAtMs >= HELPER_RETRY_MS;
+
+/** Whether a running helper should let go of the wheel: no force for HELPER_IDLE_MS and no direction test in hand */
+export const shouldRelease = (nowMs: number, lastForceMs: number, testHoldUntilMs: number): boolean =>
+  nowMs - lastForceMs >= HELPER_IDLE_MS && nowMs >= testHoldUntilMs;

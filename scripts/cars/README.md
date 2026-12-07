@@ -1,0 +1,190 @@
+# Sketchfab F1 Car Porter (`port_sketchfab_f1.py`)
+
+`scripts/cars/port_sketchfab_f1.py` converts single-hierarchy Sketchfab F1 car GLB exports (`Sketchfab_model > root > GLTF_SceneRootNode > <car>_0 > Object_N`) into the node hierarchy and `CAR` root `extras` expected by Nepal Racing's generic ported-car rig (`src/lib/ported-car-model.ts`).
+
+## Usage
+
+Run with `uv` (using cached `numpy` and `Pillow`, without modifying any project virtualenv):
+
+```bash
+uv run --python 3.14 --no-project --with numpy --with scipy --with opencv-python-headless --with pillow \
+  python -P scripts/cars/port_sketchfab_f1.py \
+  path/to/<id>.glb \
+  public/cars/<id>/model/<id>.glb
+```
+
+### Optional CLI Flags
+
+- `--car <id>`: Explicitly select a car preset (`sf26`, `w17`, `rb22`, `sf71h`, `rb8`, `r25`, `f2004`). By default, inferred from the destination/source filename stem, with an automatic material-name/geometry fallback for unknown models.
+- `--scale <factor>` / `--wheelbase <metres>`: Uniformly scale the model by a constant factor or to match a target wheelbase in metres.
+- `--max-tex <px>` / `--small-tex <px>`: Maximum texture dimension for primary livery/body textures (default `2048`) and secondary/part textures (default `1024`).
+- `--jpeg-quality <1-100>`: JPEG quality for opaque textures (default `92`).
+- `--tyre-mats ...` / `--rim-mats ...` / `--steer-mats ...`: Override material name lists for tyres, rims, or steering wheel extraction.
+- `--steer-box XMIN XMAX YMIN YMAX ZMIN ZMAX`: Override the 3D bounding box (in metres) used to isolate steering wheel connected components.
+- `--no-steer`: Keep the steering wheel inside `BODY` instead of splitting a `STEER` pivot node.
+
+## Output Layout
+
+- **Axes & Scale**: Real-world metres, `+X` car-left, `+Y` up, `+Z` forward, lowest tyre contact at `y = 0`, symmetric wheel X centres.
+- **Hierarchy**:
+  - `CAR` (root node with `extras`: `wheelCentres`, `tyreRadius`, `tyreHalfWidth`, `wheelbaseM`, `steerBase`, `cameras`, `source`)
+    - `BODY` (static chassis, aero, cockpit, suspension, and brake calipers merged by material)
+    - `STEER` (steering wheel pivot positioned at the steering hub centre, rotating around local `Z`)
+    - `WHEEL_RF`, `WHEEL_LF`, `WHEEL_RR`, `WHEEL_LR` (hub pivots at each tyre's tread centre)
+      - `WHEEL_xx_RIM` (rotating wheel rim, spokes, hub, and brake disc)
+      - `WHEEL_xx_TYRE` (single-primitive tyre mesh for `installTyreDeformation`)
+
+# 2026 Prototype body (`port_qvist_f1.mjs`)
+
+`port_qvist_f1.mjs` builds the 2026 Prototype's body, `public/cars/f12026/model/f12026.glb`, from Qvist Designs'
+"F1 2026 concept (polygon model)" (CC BY 4.0, [qvistdesigns.framer.website](https://qvistdesigns.framer.website/); its GLB is not in the
+repository), in the layout
+`src/lib/lc26-car-model.ts` reads:
+
+```bash
+node --max-old-space-size=12288 scripts/cars/port_qvist_f1.mjs path/to/f1_2026_concept_polygon_model.glb
+```
+
+- **Source**: one CAD shell in eleven export chunks, no UVs, one grey material. Pieces are found by shared vertex
+  positions: four wheels (split into rim and tyre at 0.25 m from the axle), two mirror glasses, the exhaust, and one
+  welded body.
+- **Frame**: metres, +X left, +Y up, +Z forward, tyres on y = 0, the front axle at z = 1.5045 (where the AM26 had it,
+  so its cameras carry over unchanged). Wheelbase 3.400 m, the LC26 physics' own.
+- **Flaps**: the two upper elements of each wing are cut out of the body (between the endplates; the front ones as left
+  and right halves), both cut ends capped, each hinged on a line fitted through its leading edge, with
+  `aeroClosed` / `aeroOpen` extras (16 degrees rear, 10 front, trailing edge down).
+- **Paint**: zones by position (`zoneOf`): `EXT_PAINT_PRIMARY` / `_SECONDARY` / `_ACCENT` take the livery's colours,
+  `EXT_carbon` the procedural weave, `EXT_clearled_security` (the crash structure's rear face) the rain light. Triangles
+  are cut along the zone lines first so the edges are clean; each zone is simplified with its borders kept.
+- **From the AM26** (`scripts/cars/sources/am26-steering-wheel.glb`, `--steer-from`): `STEER_BASE` (steering wheel,
+  shift lights, display) and the root's `cameras`. That file is DeX's AM26 (CC BY 4.0, the car's previous body) cut
+  down to its `LC26` root (with its `cameras` and `steerBase` extras) and `STEER_BASE` subtree, 1 MB instead of 16. The root's `helmet.pos` places the game's own helmet.
+
+# Assetto Corsa Car Porter (`port_ac_car.py`)
+
+`scripts/cars/port_ac_car.py` converts an Assetto Corsa car (its main `.kn5` plus one skin) into the same `CAR` / `BODY` / `STEER` / `WHEEL_xx` layout. Each car has a preset in `PRESETS`: its material table, the nodes and materials it leaves out, the skin files that override the kn5's, how its tyre meshes and spinning parts are named, and its windscreen. The Suzuki Liana 1.6 (`liana`) and the MTRacing 496R (`mtr-496r`) have hand-written material tables; gregsediting's Nissans (`nissan-r33-jgtc`, `nissan-r32-jtcc`) and Pfalzdriver's BMW M1 Procar (`bmw-m1-procar`), Volkswagen Scirocco GTX 16V (`vw-scirocco-gtx`) and Porsche 934 Turbo RSR (`porsche-934-rsr`) are `auto` presets (below); vityaz's BMW M6 GT3 (`bmw-m6-gt3`) has no preset at all and takes the automatic one the porter works out from the car (`auto_preset`), plus its `AUTO_EXTRAS` (shift lights a script drives, which `digital_instruments.ini` doesn't list); Exzzeria's Pagani Zonda C12R (`zonda-c12r`) takes the automatic one alone. The kn5 reader, the hierarchy split and the paint bake are generic AC.
+
+```bash
+uv run --python 3.14 --no-project --with numpy --with pillow \
+  python -P scripts/cars/port_ac_car.py \
+  path/to/suzuki_liana \
+  public/cars/liana/model/liana.glb --skin light_blue
+uv run --python 3.14 --no-project --with numpy --with pillow \
+  python -P scripts/cars/port_ac_car.py \
+  path/to/mt_mtr_496r \
+  public/cars/mtr-496r/model/mtr-496r.glb
+```
+
+Flags: `--car <preset>` (default: by the car folder's name), `--skins-out <folder>` (also every skin's livery files, the preset's `skin_maps`, into `<folder>/<skin>/` with a `skins.json` listing them: the 496R's go to `public/cars/mtr-496r/skins`), `--skin <folder>` (skin whose maps override the kn5's, default the preset's: `light_blue`, `04_mtrgreen_metallic`), `--kn5 <file>` (default `<folder name>.kn5`), `--max-tex` / `--small-tex` / `--normal-tex` (size caps: 2048 paint, 1024 other colour maps, 512 normal maps), `--jpeg-quality` (default 88).
+
+- **Axes**: the kn5 frame is already the rig's (+X left, +Y up, +Z forward, counter-clockwise faces); the porter only lifts the lowest tyre point to `y = 0` and centres X on the wheels. car.ini's `GRAPHICS_OFFSET` is not applied (the rig aligns by wheel centres).
+- **Parts**: meshes under `WHEEL_xx` are the wheel (the tyre, `object__90*` on the Liana and `g_Tyre_*` on the 496R, one primitive; everything else `WHEEL_xx_RIM`, joined by the 496R's `DISC_xx` brake discs), under `STEER_HR` the steering wheel (its node frame becomes `STEER`), the rest `BODY`, one mesh per material. The blurred rims (`RIM_BLUR_*`) are kept as each wheel's `WHEEL_xx_RIMBLUR` (with `extras.hides`, the rim materials the mod swaps them for), which the game shows at speed (`src/lib/render/wheel-blur.ts`; `--no-rim-blur` leaves them out); `scripts/cars/splice-rim-blur.mjs <served.glb> <fresh port.glb> <out.glb>` adds just them to a car already served. LODs, damage and dirt maps are dropped, and each preset's own list (the Liana's shift-light quads, the 496R's fastened belts and inner windscreen).
+- **Paint**: `ksPerPixelMultiMap` materials are baked to one opaque colour texture as AC shades them, `diffuse * (detail * (1 - diffuse.a) + diffuse.a)` in gamma space, with the skin's `MAT_plancia.dds` as the body's detail: the paint takes the skin colour, badges (alpha 1) keep their own. The 496R's paint is its skin's `skin.dds` under the same mask with the flake map as its mean colour (`bakemean:`); its carbon takes the material's detail weave, its UVs scaled by `detailUVMultiplier`.
+- **Wheel dash**: a preset's `steer_nodes` (the 496R's screen `GEO_LCD` and its `RPM_*` shift lights) stay nodes of their own under `STEER`; the screen's material becomes `INT_DISPLAY`, which the game draws its live display on, and the CAR node's `revLeds` extras give each light's rpm and colour from the car's `digital_instruments.ini` (`src/lib/render/ported-wheel-dash.ts`).
+- **Liveries**: the GLB's `skinMaps` extras name the materials a livery repaints and the file each takes from a skin's folder; the rig swaps them in for the livery a player picks (`CarDefinition.skins`).
+- **Cameras**: the cockpit eye from car.ini `DRIVEREYES` (read from `data/` or `data.acd`); dash, bumper and roof cameras placed from the geometry.
+
+## Automatic materials (`auto` presets)
+
+An `auto` preset names only its paint material(s), its tyre materials (`tyre_materials`: several kn5 materials on one
+tyre, such as a tread and a sidewall, become one primitive in the first's), what it leaves out and the textures a
+livery replaces (`skin_textures`); every other material comes from its AC shader values (`auto_spec`):
+
+- **Colour**: the diffuse map, or its flat colour; a multimap's detail baked over it as AC shades it (`bake:` on the same
+  UVs, `bakemean:` when the detail tiles finer), or the detail texture itself tinted by a flat diffuse (carbon weave). The
+  colour is dimmed by `ksDiffuse` against AC's usual ~0.4, since modders darken a grey map that way.
+- **Finish**: roughness from `ksSpecularEXP` (snapped to steps), metal when `fresnelC` is high, or `fresnelMaxLevel` is
+  high on a part named or textured as metal; BLEND / MASK from the material's blend flag and alpha-tested shaders.
+- **Names**: the GLB material is named by its class and a number (`paint_059`, `glass_069`, `metal_002`, `part_012`), so
+  the game's material clean-up (`src/lib/render/ported-car-materials.ts`) classes it right; its kn5 names are in its
+  extras. Kn5 materials that come out the same share one glTF material.
+- **Palettes**: flat-coloured opaque parts with no map share one material per class and finish, drawn from a small
+  palette texture (8 px cells, unfiltered) with each part's UVs on its colour's cell.
+- **Paint atlas**: another part drawn from the paint's own atlas (a banner, a weatherstrip) takes the paint's texture.
+
+A damage shader's normal map (`ksPerPixelMultiMap_damage_dirt` with a `DAMAGE` texture in `txNormal`) is the car's dents,
+which AC fades in with damage: it is left out, so the paint is smooth.
+
+With `--skins-out`, every skin folder becomes a livery (`export_auto_skins`), its id (and folder) the skin folder's name in
+lower case with each run of other characters as one `_` (`Mars Red` → `mars_red`); a preset's `skin_ids` names a folder
+that doesn't come out right (the M1's `1980_Procar_M?ller_66`, whose umlaut its archive lost): each colour map made from a `skin_textures`
+texture is a livery file, written only for the skins whose textures differ from the default skin's (the one the GLB is
+painted in), and `skins.json` lists each skin's `files`. `src/lib/cars/classic-skins.ts` copies those lists into the
+registry (`CarSkin.files`); the rig keeps the model's own texture for any file a skin doesn't list. Skin textures match
+the kn5's regardless of case, as AC does.
+
+## Livery parts and animation poses
+
+Some mods change parts as well as paint per skin (a skin's `ext_config.ini` `[MODEL_REPLACEMENT_*]` hides kn5 nodes and
+inserts `extension/*.kn5` files), or keep parts that the setup's wing animations scale out of sight. A skin's ACTIVE
+sections count together (one may only hide nodes, another only insert a model); a node filter's `?` stands for any run of
+characters (`lumirank?`); an inserted kn5 is looked for in the skin's folder, then the car's `extension/`, and goes in
+the node `INSERT_IN` names or beside the one `INSERT_AFTER` names. The M6 GT3's two skins each swap their own set of
+dash and lighting parts this way, so neither is the `base` set (the kn5 as it is, which a car with no livery shows). A
+preset can say:
+
+- `parts`: kn5 node → part name; the node's subtree becomes a node of its own, `PART_<name>` under `BODY` (one mesh per
+  material), instead of joining the body's per-material meshes;
+- `extra_kn5`: `(file in extension/, part name)` pairs; those kn5s are read in the car's frame and become parts too (a
+  material with the car's own name and maps is the car's; one that differs is added as `<name>~<file stem>`);
+- `part_variants`: part → the variants whose liveries show it; `skin_variants`: skin folder → its variant (else
+  `base`). The CAR node's `partVariants` extras map each `PART_` node to its variants, `skins.json` gives each skin's
+  `variant`, and the rig (`ported-car-model.ts`) shows a part only for a livery of one of its variants
+  (`CarSkin.variant`). The first livery must wear the base parts;
+- `part_poses`: kn5 node → `(file in animations/, frame)`: the node (and its subtree) placed where that frame of the
+  `.ksanim` has it, for a part the animation scales into view (the Chaparral 2D 1967's Sebring spoiler and canards).
+
+```bash
+# the Chaparral 2Ds: the public mod's folder with NPanic's unencrypted kn5 in it (the folder name keys data.acd)
+uv run ... port_ac_car.py <...>/wsc_legends_chaparral_2d_66 public/cars/chaparral-2d/model/chaparral-2d.glb \
+  --kn5 chaparral_2d.kn5 --skins-out public/cars/chaparral-2d/skins
+uv run ... port_ac_car.py <...>/wsc_legends_chaparral_2d_67 public/cars/chaparral-2d-67/model/chaparral-2d-67.glb \
+  --kn5 chaparral_2d_67.kn5 --skins-out public/cars/chaparral-2d-67/skins
+```
+
+```bash
+# the M6 GT3: no preset; its kn5 isn't named after its folder
+uv run ... port_ac_car.py <...>/bm_bmw_m6_gt3 public/cars/bmw-m6-gt3/model/bmw-m6-gt3.glb \
+  --kn5 m6_gt3.kn5 --skins-out public/cars/bmw-m6-gt3/skins
+```
+
+```bash
+# the Zonda C12R: no preset; its kn5 is mesh.kn5
+uv run ... port_ac_car.py <...>/exzzeria_pagani_zonda_c12r public/cars/zonda-c12r/model/zonda-c12r.glb \
+  --kn5 mesh.kn5 --skins-out public/cars/zonda-c12r/skins
+```
+
+```bash
+# the 934's kn5 isn't named after its folder
+uv run --python 3.14 --no-project --with numpy --with pillow python -P scripts/cars/port_ac_car.py \
+  <...>/pfa_porsche_934t_rsr_rr public/cars/porsche-934-rsr/model/porsche-934-rsr.glb \
+  --kn5 porsche_934_turbo_rsr.kn5 --skins-out public/cars/porsche-934-rsr/skins
+```
+
+```bash
+uv run --python 3.14 --no-project --with numpy --with pillow python -P scripts/cars/port_ac_car.py \
+  <...>/content/cars/nissan_r32_jtcc public/cars/nissan-r32-jtcc/model/nissan-r32-jtcc.glb \
+  --skins-out public/cars/nissan-r32-jtcc/skins
+# the R33's kn5 isn't named after its folder; its skins/ was merged with the mod's 1997skins.zip (23_pennzoil as
+# 23_pennzoil_97)
+uv run ... port_ac_car.py <...>/nissan_skyline_bcnr33_jgtc public/cars/nissan-r33-jgtc/model/nissan-r33-jgtc.glb \
+  --kn5 Nissan_r33_JGTC.kn5 --skins-out public/cars/nissan-r33-jgtc/skins
+```
+
+# Physics from a mod's data (`mod-physics-import.ts`, `verify-mod-parity.ts`)
+
+`port_ac_car.py` ports a car's meshes. Its physics is a `*Config.ts` written by hand from the mod's data files, and two
+scripts keep that honest:
+
+```bash
+# Draft the part of a config the data states (car folder with data/ or data.acd, or an unpacked data folder)
+npx tsx scripts/cars/mod-physics-import.ts <folder> > /tmp/NewCarConfig.draft.ts
+
+# Check every value a config takes from its data against the files, and list the keys it leaves uncarried
+npx tsx scripts/verify/verify-mod-parity.ts [--unread]
+```
+
+The draft carries each value converted to this sim's units and tagged with its file and key; what the data does not
+state is marked `TODO`. The parity suite reads the data folders from the local reference kit (`REALISM_REF`, default
+`../_realism-ref/mods/<id>`) and skips a car whose folder is absent. A new car gets a section there.
+

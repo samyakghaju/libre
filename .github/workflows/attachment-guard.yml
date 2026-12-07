@@ -1,0 +1,44 @@
+name: Attachment guard
+
+# Deletes comments from people outside the project that link a downloadable archive or program (spam accounts post
+# "diagnostic tools" as zip attachments under bug reports), takes those links out of issue and discussion bodies,
+# and posts a notice for anyone who got the file by email. Rules: .github/scripts/attachment_guard.mjs
+
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+  discussion:
+    types: [created, edited]
+  discussion_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  discussions: write
+
+jobs:
+  guard:
+    # People with a role in the repo or a merged commit are never checked; the script checks again
+    if: >-
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'),
+      github.event.comment.author_association || github.event.issue.author_association || github.event.discussion.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout guard script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts/attachment_guard.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check for downloadable files
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { runGuard } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/attachment_guard.mjs`);
+            await runGuard({ github, context, core });

@@ -1,0 +1,81 @@
+{
+  "version": "v1.1.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Alp Yalay",
+    "email": "contact@alpyalay.org",
+    "description": "Alp Yalay is a developer in İstanbul, Türkiye, who created Nepal Racing and maintains it alone next to a full-time job.",
+    "webpageUrl": {
+      "url": "https://librecorsa.org",
+      "wellKnown": "https://librecorsa.org/.well-known/funding-manifest-urls"
+    }
+  },
+  "projects": [
+    {
+      "guid": "librecorsa",
+      "name": "Nepal Racing",
+      "description": "Nepal Racing is a free, open-source racing simulator that runs in the web browser at librecorsa.org with nothing to install. It also ships as a desktop app for Windows, macOS and Linux, with signed self-updates, and as an Android app. It has 500 Hz vehicle physics, tyre wear and temperature, rain with a drying line, AI opponents, force feedback for steering wheels over WebHID, online lap boards and online races. There are no ads, paid tiers or paywalls. Since it launched in November 2026, players in more than 200 countries and regions have driven over a million laps. It's built with TypeScript, Three.js and Web Audio, with the online side on Cloudflare Workers. The code is AGPL-3.0; the cars, circuits and sounds keep their own licences, listed in CREDITS.md.",
+      "webpageUrl": {
+        "url": "https://librecorsa.org",
+        "wellKnown": "https://librecorsa.org/.well-known/funding-manifest-urls"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/librecorsa/librecorsa"
+      },
+      "licenses": ["spdx:AGPL-3.0-or-later"],
+      "tags": ["gaming", "simulation", "racing", "physics", "graphics", "webgl", "audio", "hardware", "browser", "multiplayer"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "International bank transfer (SWIFT) to an account in Türkiye. Details on request by email."
+      },
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/KhazP"
+      },
+      {
+        "guid": "buy-me-a-coffee",
+        "type": "payment-provider",
+        "address": "https://buymeacoffee.com/alpyalayg"
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintenance-yearly",
+        "status": "active",
+        "name": "Security, maintenance and servers",
+        "description": "A year of part-time work on security and upkeep, and the servers behind online races and lap boards. Fix the open code-scanning alerts and fuzz-test the mod and file importers; add room authentication, rate limits and abuse monitoring to the online server; sign the Windows app and keep notarising the macOS app; move the update-signing key to hardware and add build provenance to releases; and test the force-feedback limits on more wheel bases, with a hard torque ceiling that no game state can exceed.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": ["bank-transfer"]
+      },
+      {
+        "guid": "sponsor-monthly",
+        "status": "active",
+        "name": "Monthly sponsorship",
+        "description": "Monthly support of any amount. It doesn't unlock anything in the game, which stays free for everyone.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": ["github-sponsors", "buy-me-a-coffee"]
+      },
+      {
+        "guid": "tip",
+        "status": "active",
+        "name": "One-off tip",
+        "description": "A tip of any amount. It buys nothing but a supporter badge; the game stays free for everyone.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": ["buy-me-a-coffee", "github-sponsors"]
+      }
+    ]
+  }
+}

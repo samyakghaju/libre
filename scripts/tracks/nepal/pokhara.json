@@ -1,0 +1,91 @@
+{
+  "id": "nepal_pokhara",
+  "name": "Pokhara Lakeside Circuit",
+  "layout": "Lakeside loop",
+  "city": "Pokhara",
+  "baseAltitudeM": 830,
+  "roadWidthM": 12,
+  "profile": "car",
+  "description": "A quick lap of Lakeside, Pokhara: along the Phewa Lake shore from Hallan Chowk past Barahi Chowk, then back through Baidam's back streets.",
+  "waypoints": [
+    [
+      28.214,
+      83.9578
+    ],
+    [
+      28.2083,
+      83.9574
+    ],
+    [
+      28.201,
+      83.96
+    ],
+    [
+      28.205,
+      83.964
+    ],
+    [
+      28.212,
+      83.962
+    ]
+  ],
+  "country": "Nepal",
+  "landmarks": [
+    {
+      "name": "Hallan Chowk",
+      "lat": 28.214,
+      "lon": 83.9578
+    },
+    {
+      "name": "Barahi Chowk",
+      "lat": 28.2083,
+      "lon": 83.9574
+    },
+    {
+      "name": "Lakeside",
+      "lat": 28.2210594,
+      "lon": 83.958314
+    },
+    {
+      "name": "Gaurighat",
+      "lat": 28.2076122,
+      "lon": 83.961908
+    },
+    {
+      "name": "Basundhara Park",
+      "lat": 28.2030436,
+      "lon": 83.9649544
+    },
+    {
+      "name": "Phewa Lake",
+      "lat": 28.2116699,
+      "lon": 83.9487743
+    },
+    {
+      "name": "Ratna Mandir",
+      "lat": 28.2062569,
+      "lon": 83.9587107
+    },
+    {
+      "name": "Baidam",
+      "lat": 28.2086644,
+      "lon": 83.9631086
+    },
+    {
+      "name": "Pokhara Stadium",
+      "lat": 28.2044392,
+      "lon": 83.9914238
+    },
+    {
+      "name": "Chipledhunga",
+      "lat": 28.2241093,
+      "lon": 83.9862411
+    },
+    {
+      "name": "Nadipur",
+      "lat": 28.230748,
+      "lon": 83.9911644
+    }
+  ],
+  "route": "routes/pokhara.geojson"
+}

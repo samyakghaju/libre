@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "id": "test.pontiac-1958",
+  "name": "Pontiac Bonneville Fuel Injection 1958",
+  "version": "1.0.0",
+  "description": "1958 Pontiac Bonneville Fuel Injection test fixture for development and verification.",
+  "credit": {
+    "author": "Street Corsa Mods",
+    "url": "https://streetcorsamods.com/",
+    "license": "CC BY-NC-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    "note": "3D model by everhard (CC BY 4.0). Test fixture only; see LICENSE.md."
+  },
+  "cars": [
+    {
+      "id": "bonneville-58",
+      "title": "Pontiac Bonneville Fuel Injection 1958",
+      "sub": "1958 · 310 hp · rear-wheel drive",
+      "badge": "Pontiac",
+      "classId": "road",
+      "year": 1958,
+      "physics": {
+        "base": "vw-scirocco-gtx",
+        "file": "cars/bonneville-58/physics.json"
+      },
+      "model": "cars/bonneville-58/bonneville-58.glb",
+      "bodyPlan": [
+        [0, 2.4],
+        [0.89, 2.4],
+        [0.97, 2.31],
+        [0.97, -2.59],
+        [0.92, -3.03],
+        [0, -3.06]
+      ],
+      "skins": [
+        {
+          "id": "librecorsa",
+          "name": "LibreCorsa.org",
+          "swatch": [
+            "#ccff00",
+            "#11131a",
+            "#f5f7fa"
+          ]
+        },
+        {
+          "id": "01_graystone_whi",
+          "name": "#1 Graystone White",
+          "swatch": [
+            "#e8e8d8",
+            "#b8b8a8"
+          ],
+          "files": [
+            "b_paint.webp",
+            "b_paint2.webp",
+            "b_trim.webp",
+            "b_glass.png",
+            "b_plate.webp",
+            "b_plate_front.webp"
+          ]
+        }
+      ],
+      "sound": {
+        "dir": "cars/bonneville-58/audio",
+        "limiterRpm": 5100
+      }
+    }
+  ]
+}

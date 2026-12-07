@@ -1,0 +1,598 @@
+name: Release Launcher
+
+# The offline launcher (launcher/, the desktop app that serves the game on this computer), packaged per platform with
+# the game's export inside (launcher/build.mjs --bundle), the Windows launcher signed through SignPath, the macOS app
+# signed with a Developer ID and notarised when the APPLE_* secrets are set (ad hoc without them), and the update
+# manifest (launcher-latest.json) signed with the launcher's update key, which the launchers already installed check
+# before they update themselves (launcher/update.go).
+
+on:
+  push:
+    tags:
+      - "launcher-v*"
+  # A manual run builds and signs but never publishes a release, which is how SignPath test signing is checked.
+  workflow_dispatch:
+    inputs:
+      signing_policy:
+        description: SignPath signing policy for the Windows launcher
+        type: choice
+        options:
+          - test-signing
+          - release-signing
+          - none
+        default: test-signing
+
+permissions:
+  contents: read
+
+env:
+  SIGNPATH_ORGANIZATION_ID: 915def1d-d8da-483d-9c78-1533563d92de
+  SIGNPATH_PROJECT_SLUG: librecorsa
+  # The artifact configuration that signs LibreCorsa.exe and ffb/FfbHelper.exe (a zip holding both, as upload-artifact
+  # makes it)
+  SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: launcher
+
+jobs:
+  # The game, built once: the same static export goes into every platform's app
+  export:
+    name: Game export
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      signing_policy: ${{ steps.signing.outputs.policy }}
+      product_version: ${{ steps.signing.outputs.product_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/launcher-v* ]]; then
+            version="${GITHUB_REF_NAME#launcher-v}"
+          else
+            version="$(node -p "require('./package.json').version")"
+          fi
+          if ! [[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$version is not a version (MAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Launcher version $version"
+
+      # Tag builds are signed with release-signing once the repository variable SIGNPATH_SIGN_RELEASES is "true",
+      # which waits for SignPath's production certificate. Until then a tag build ships unsigned. SignPath's artifact
+      # configuration signs only a LibreCorsa.exe whose product version is the one passed. No policy: the Windows
+      # package job packs the launcher unsigned and Sign the Windows launcher is skipped.
+      - name: Pick SignPath signing policy
+        id: signing
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DISPATCH_POLICY: ${{ inputs.signing_policy }}
+          SIGN_RELEASES: ${{ vars.SIGNPATH_SIGN_RELEASES }}
+        run: |
+          policy=""
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$DISPATCH_POLICY" != "none" ]; then policy="$DISPATCH_POLICY"; fi
+          elif [ "$SIGN_RELEASES" = "true" ]; then
+            policy="release-signing"
+          fi
+          # The launcher's version resource, as launcher/build.mjs writes it: MAJOR.MINOR.PATCH.0
+          product_version="$(echo "$VERSION" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/').0"
+          echo "policy=$policy" >> "$GITHUB_OUTPUT"
+          echo "product_version=$product_version" >> "$GITHUB_OUTPUT"
+          echo "SignPath policy: ${policy:-none, the launcher stays unsigned} (product version $product_version)"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # As the site ships them (deploy-pages.yml): any car GLB in public/ meshopt-compressed (a checkout carries none)
+      - name: Compress models
+        run: node scripts/cars/compress-car-glb.mjs --all
+
+      - name: Build static export
+        env:
+          NEXT_PUBLIC_BASE_PATH: ""
+          # The online side, which the launcher passes on to librecorsa.org
+          NEXT_PUBLIC_ONLINE_API: "/api"
+          # List every car and circuit, the ones not in the repository served from librecorsa.org
+          NEXT_PUBLIC_HOSTED_CONTENT: "1"
+          NEXT_PUBLIC_BUILD: ${{ github.sha }}
+          # The key the hosted models are sealed with (docs/HOSTED-CONTENT.md): the app opens them with it
+          LIBRECORSA_CONTENT_KEY: ${{ secrets.LIBRECORSA_CONTENT_KEY }}
+        run: npm run build
+
+      # RISE Motordrome, the LC26 and the LC25 as librecorsa.org serves them, so a fresh install drives offline on its
+      # first start. Fails if a model isn't sealed on the site (or, made from a Creative Commons model, isn't plain) or
+      # doesn't open with this build's key
+      - name: Put RISE Motordrome, the LC26 and the LC25 in the export
+        env:
+          LIBRECORSA_CONTENT_KEY: ${{ secrets.LIBRECORSA_CONTENT_KEY }}
+        run: node scripts/site/fetch-launcher-seed.mjs out
+
+      - name: Pack the export
+        run: tar -cf launcher-export.tar out
+
+      - name: Upload the export
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher-export
+          path: launcher-export.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: export
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    outputs:
+      # The Windows leg's unsigned LibreCorsa.exe, which Sign the Windows launcher sends to SignPath. Only that leg sets
+      # it, and a matrix job's outputs combine its legs' (an empty one overwrites nothing).
+      unsigned_launcher_id: ${{ steps.unsigned.outputs.artifact-id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS for the .app, its signature (codesign) and notarisation, and the .dmg (hdiutil)
+          - os: macos-latest
+            platform: mac
+            targets: darwin-arm64,darwin-amd64
+          - os: windows-latest
+            platform: win
+            targets: windows-amd64
+          - os: ubuntu-latest
+            platform: linux
+            targets: linux-amd64
+    env:
+      VERSION: ${{ needs.export.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      # The converter is bundled with esbuild (launcher/converter/build.mjs)
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: launcher/go.mod
+
+      - name: Download the export
+        uses: actions/download-artifact@v8
+        with:
+          name: launcher-export
+
+      - name: Unpack the export
+        shell: bash
+        run: tar -xf launcher-export.tar && rm launcher-export.tar
+
+      # vet on every runner; the tests on Linux, where deploy-pages.yml runs them for every change too, and on macOS the
+      # one that an update keeps the app's code signature
+      - name: Launcher checks
+        working-directory: launcher
+        shell: bash
+        run: |
+          go vet ./...
+          if [ "${{ matrix.platform }}" = "linux" ]; then go test ./...; fi
+          if [ "${{ matrix.platform }}" = "mac" ]; then go test -run TestUpdateKeepsMacSignature .; fi
+
+      # The macOS app is signed with the Developer ID Application certificate in APPLE_DEVELOPER_ID_P12 and notarised
+      # with the App Store Connect API key in APPLE_API_KEY_P8 when all six APPLE_* secrets are set (launcher/README.md:
+      # Signing and notarising the macOS app); with none of them it is signed ad hoc, as before. The certificate goes
+      # into a keychain of this job's own, deleted at its end (Remove the signing keychain).
+      - name: Set up macOS signing
+        id: macsign
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          missing="" count=0
+          for name in APPLE_DEVELOPER_ID_P12 APPLE_DEVELOPER_ID_P12_PASSWORD APPLE_TEAM_ID APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then missing="$missing $name" count=$((count + 1)); fi
+          done
+          if [ "$count" -eq 6 ]; then
+            echo "No Apple Developer ID secrets: the macOS app is signed ad hoc, not notarised"
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Apple signing secrets missing:$missing (set all six, or none to sign ad hoc)"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/librecorsa-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          # The certificate's issuer (an exported .p12 holds the certificate and its key, not the chain), checked by
+          # codesign against Apple's root
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain"
+          p12="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$APPLE_DEVELOPER_ID_P12" | base64 --decode > "$p12"
+          security import "$p12" -k "$keychain" -f pkcs12 -P "$APPLE_DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          # Searched before the runner's own keychains, so codesign finds the identity
+          user_keychains="$(security list-keychains -d user | tr -d '"')"
+          # shellcheck disable=SC2086 # one keychain path per word
+          security list-keychains -d user -s "$keychain" $user_keychains
+          # Its SHA-1: one certificate, whatever the name
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="($APPLE_TEAM_ID)\"" '/"Developer ID Application: / && index($0, team) { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::APPLE_DEVELOPER_ID_P12 holds no valid Developer ID Application certificate of team APPLE_TEAM_ID"
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+          (umask 077 && printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary-api-key.p8")
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "Signing with the Developer ID Application certificate $identity"
+
+      # Windows signs the launcher before it is packed, and a Developer ID app is notarised before it is packed, so
+      # their folders are built first and packed after
+      - name: Build the app (${{ matrix.platform }})
+        shell: bash
+        env:
+          # Empty (ad hoc) unless Set up macOS signing found the Developer ID (launcher/build.mjs --sign)
+          LAUNCHER_SIGN_IDENTITY: ${{ steps.macsign.outputs.identity }}
+        run: |
+          extra=""
+          if [ "${{ matrix.platform }}" = "win" ] || [ -n "$LAUNCHER_SIGN_IDENTITY" ]; then extra="--no-archive"; fi
+          node launcher/build.mjs --bundle --only "${{ matrix.targets }}" --version "$VERSION" $extra
+
+      # Signed in a job of its own (Sign the Windows launcher), so a signing request waiting for its approver holds up
+      # nothing here: this leg hands over the unsigned LibreCorsa.exe and its force feedback helper ffb/FfbHelper.exe
+      # (the zip SignPath takes, LibreCorsa.exe at its root), and the unpacked app they
+      # goes back into. Both are kept a week, for "Re-run failed jobs" on a request nobody approved in time. Neither
+      # name starts with launcher-, which the release job downloads.
+      - name: Upload unsigned launcher for SignPath
+        id: unsigned
+        if: matrix.platform == 'win' && needs.export.outputs.signing_policy != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-unsigned-launcher
+          path: |
+            launcher/dist/windows-amd64/LibreCorsa/LibreCorsa.exe
+            launcher/dist/windows-amd64/LibreCorsa/ffb/FfbHelper.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the unsigned app (windows)
+        if: matrix.platform == 'win' && needs.export.outputs.signing_policy != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-app-unsigned
+          path: launcher/dist/windows-amd64/
+          if-no-files-found: error
+          retention-days: 7
+
+      # With no signing policy the launcher ships unsigned, packed here as the other platforms are
+      - name: Pack the app (windows, unsigned)
+        if: matrix.platform == 'win' && needs.export.outputs.signing_policy == ''
+        shell: bash
+        run: node launcher/build.mjs --archive-only --only windows-amd64 --version "$VERSION"
+
+      # The app is notarised before it is packed, and its ticket stapled to it (Contents/CodeResources), so the .zip and
+      # the .dmg both hold an app macOS opens without asking, offline too, and an update (which unpacks the .zip) puts
+      # the notarised app in place. ditto makes the zip Apple's service takes; tools/release pack makes the published
+      # one, after stapling.
+      - name: Notarise the app (mac)
+        if: steps.macsign.outputs.identity != ''
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          export NOTARY_API_KEY="$RUNNER_TEMP/notary-api-key.p8"
+          for target in ${TARGETS//,/ }; do
+            app="launcher/dist/$target/LibreCorsa.app"
+            zip="$RUNNER_TEMP/LibreCorsa-$target.zip"
+            ditto -c -k --keepParent "$app" "$zip"
+            launcher/tools/notarise.sh "$zip"
+            rm -f "$zip"
+            xcrun stapler staple "$app"
+            xcrun stapler validate "$app"
+          done
+
+      # The .zip and the .dmg, from the stapled app; build.mjs signs the .dmg with the same identity
+      - name: Pack the app (mac)
+        if: steps.macsign.outputs.identity != ''
+        shell: bash
+        env:
+          LAUNCHER_SIGN_IDENTITY: ${{ steps.macsign.outputs.identity }}
+        run: node launcher/build.mjs --archive-only --only "${{ matrix.targets }}" --version "$VERSION"
+
+      # The disk image is notarised and stapled too, so macOS opens it without going online
+      - name: Notarise the disk images (mac)
+        if: steps.macsign.outputs.identity != ''
+        shell: bash
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          export NOTARY_API_KEY="$RUNNER_TEMP/notary-api-key.p8"
+          for dmg in launcher/dist/LibreCorsa-*.dmg; do
+            launcher/tools/notarise.sh "$dmg"
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+          done
+
+      # What a player's Mac checks, on what is published: the app as the .zip holds it (the .dmg's is the same app),
+      # unpacked as macOS's Archive Utility does (ditto) and as an update does (the launcher's own test), and the disk
+      # image. Gatekeeper's verdict must be a notarised Developer ID's; a runner with Gatekeeper's assessments off only
+      # warns, since the stapled tickets were validated above.
+      - name: Check the signatures (mac)
+        if: steps.macsign.outputs.identity != ''
+        shell: bash
+        run: |
+          # assess <file> <spctl options>
+          assess() {
+            local file="$1" verdict
+            shift
+            verdict="$(spctl --assess "$@" --verbose=2 "$file" 2>&1)" || { echo "$verdict"; exit 1; }
+            echo "$verdict"
+            if ! grep -q "source=Notarized Developer ID" <<< "$verdict"; then
+              if grep -q "override=security disabled" <<< "$verdict"; then
+                echo "::warning::Gatekeeper's assessments are off on this runner: $file not assessed"
+              else
+                echo "::error::$file is not a notarised Developer ID's"
+                exit 1
+              fi
+            fi
+          }
+          for zip in launcher/dist/LibreCorsa-*-mac-*.zip; do
+            dir="$(mktemp -d)"
+            ditto -x -k "$zip" "$dir"
+            codesign --verify --deep --strict --verbose=2 "$dir/LibreCorsa.app"
+            codesign --display --verbose=2 "$dir/LibreCorsa.app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Timestamp|Runtime Version|CodeDirectory)"
+            xcrun stapler validate "$dir/LibreCorsa.app"
+            assess "$dir/LibreCorsa.app" --type execute
+            rm -rf "$dir"
+            # As an update puts it in place (unpackUpdate, and copyTree to another disk): signature and ticket whole
+            (cd launcher && LAUNCHER_UPDATE_ARCHIVE="$GITHUB_WORKSPACE/$zip" go test -count=1 -run TestUpdateKeepsMacSignature .)
+          done
+          for dmg in launcher/dist/LibreCorsa-*.dmg; do
+            assess "$dmg" --type open --context context:primary-signature
+          done
+
+      # A signed Windows launcher's release file comes from Sign the Windows launcher
+      - name: Upload release files (${{ matrix.platform }})
+        if: matrix.platform != 'win' || needs.export.outputs.signing_policy == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            launcher/dist/LibreCorsa-*.zip
+            launcher/dist/LibreCorsa-*.tar.gz
+            launcher/dist/LibreCorsa-*.dmg
+
+      - name: Remove the signing keychain (mac)
+        if: always() && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/librecorsa-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
+          rm -f "$RUNNER_TEMP/notary-api-key.p8" "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+
+  # The Windows launcher signed through SignPath, apart from the builds, as SignPath asks of a workflow on its
+  # production certificate: a release-signing request waits until an approver approves it in SignPath's web app (the
+  # test-signing one goes through on its own). The wait is 5 hours, inside a hosted job's 6; a request nobody approved
+  # by then fails this job alone, and "Re-run failed jobs" sends a new one without building anything again.
+  sign-windows:
+    name: Sign the Windows launcher
+    needs: [export, package]
+    if: needs.export.outputs.signing_policy != ''
+    runs-on: windows-latest
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      # SignPath reads this run's job details and downloads the unsigned launcher artifact.
+      actions: read
+    env:
+      VERSION: ${{ needs.export.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # build.mjs packs the app (node: builtins only) with the launcher's Go release tool
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: launcher/go.mod
+
+      - name: Download the unsigned app
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-app-unsigned
+          path: launcher/dist/windows-amd64
+
+      # The package job's output, or this run's artifact of that name should the output come through empty
+      - name: Find the unsigned launcher
+        id: unsigned
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_PACKAGE: ${{ needs.package.outputs.unsigned_launcher_id }}
+        run: |
+          id="$FROM_PACKAGE"
+          if [ -z "$id" ]; then
+            id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=signpath-unsigned-launcher" --jq '.artifacts[0].id // empty')"
+          fi
+          if [ -z "$id" ]; then
+            echo "::error::This run has no signpath-unsigned-launcher artifact"
+            exit 1
+          fi
+          echo "artifact_id=$id" >> "$GITHUB_OUTPUT"
+          echo "Unsigned launcher: artifact $id"
+
+      - name: Sign the launcher with SignPath
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          signing-policy-slug: ${{ needs.export.outputs.signing_policy }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact_id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: launcher/dist-signed
+          parameters: |
+            version: ${{ toJSON(needs.export.outputs.product_version) }}
+
+      - name: Use the signed launcher
+        shell: bash
+        run: |
+          if [ ! -f launcher/dist-signed/LibreCorsa.exe ]; then
+            echo "::error::SignPath returned no LibreCorsa.exe"
+            ls -R launcher/dist-signed
+            exit 1
+          fi
+          cp launcher/dist-signed/LibreCorsa.exe launcher/dist/windows-amd64/LibreCorsa/LibreCorsa.exe
+          if [ ! -f launcher/dist-signed/ffb/FfbHelper.exe ]; then
+            echo "::error::SignPath returned no ffb/FfbHelper.exe"
+            ls -R launcher/dist-signed
+            exit 1
+          fi
+          cp launcher/dist-signed/ffb/FfbHelper.exe launcher/dist/windows-amd64/LibreCorsa/ffb/FfbHelper.exe
+
+      - name: Check the signatures (windows)
+        shell: pwsh
+        run: |
+          foreach ($file in @("LibreCorsa.exe", "ffb/FfbHelper.exe")) {
+            $signature = Get-AuthenticodeSignature "launcher/dist/windows-amd64/LibreCorsa/$file"
+            if (-not $signature.SignerCertificate) {
+              Write-Error "$file has no Authenticode signature"
+              exit 1
+            }
+            # A test-signed file reports an untrusted root here; the subject shows which certificate signed it.
+            "${file}: signed by $($signature.SignerCertificate.Subject) ($($signature.Status))"
+          }
+
+      # Packed after signing: the update manifest's SHA-256 is the archive's as published
+      - name: Pack the app (windows)
+        shell: bash
+        run: node launcher/build.mjs --archive-only --only windows-amd64 --version "$VERSION"
+
+      - name: Upload release files (win)
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher-win
+          if-no-files-found: error
+          path: launcher/dist/LibreCorsa-*.zip
+
+  release:
+    name: Update manifest and release
+    needs: [export, package, sign-windows]
+    # Sign the Windows launcher is skipped with no signing policy (the Windows launcher then ships unsigned), and a
+    # skipped job would skip this one too
+    if: ${{ !cancelled() && needs.package.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Build provenance: id-token gets the Sigstore signing certificate, attestations stores the result
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.export.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: launcher/go.mod
+
+      - name: Download release files
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: launcher-*
+          merge-multiple: true
+
+      - name: Leave the export out
+        run: rm -f artifacts/launcher-export.tar
+
+      # Signed with LAUNCHER_UPDATE_KEY when launcher/update-key.pub is committed (tools/release checks the secret is
+      # that key's private half). Without update-key.pub it goes unsigned: launchers then only say a release is out.
+      - name: Write and sign the update manifest
+        env:
+          LAUNCHER_UPDATE_KEY: ${{ secrets.LAUNCHER_UPDATE_KEY }}
+        # The archives' paths are absolute: the shell expands them here, and the tool runs in launcher/ (go -C)
+        run: |
+          shopt -s nullglob
+          go -C launcher run ./tools/release manifest \
+            --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/launcher-v$VERSION" \
+            --out "$PWD/artifacts" \
+            "$PWD"/artifacts/*.zip "$PWD"/artifacts/*.tar.gz
+          ls -l artifacts
+          cat artifacts/launcher-latest.json
+
+      # A manual run keeps what it made for a day, to look at, and publishes nothing
+      - name: Keep the manifest (manual run)
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher-manifest
+          path: artifacts/launcher-latest.json*
+          retention-days: 1
+
+      # A signed SLSA build provenance attestation for each file people download, so anyone can check a file came
+      # from this workflow at this tag: gh attestation verify <file> -R librecorsa/librecorsa
+      - name: Attest build provenance
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.dmg
+
+      # Marked latest: launchers find the manifest at releases/latest/download/launcher-latest.json. Android releases
+      # (release-android.yml) never take latest; were another release latest, the launcher looks the newest launcher
+      # release up.
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/launcher-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --latest \
+            --title "Nepal Racing $VERSION ($GITHUB_REF_NAME)" \
+            --notes-file launcher/release-notes.md \
+            --generate-notes

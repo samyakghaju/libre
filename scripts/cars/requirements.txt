@@ -1,0 +1,8 @@
+# The car converters (port_ac_car.py, port_ac_bank.py, ac_car_thumbs.py), on Python 3.14: the pins
+# scripts/mods/importers/ac-car.ts runs them with, listed here so the launcher fetches them with the toolchain
+# (launcher/converter/build.mjs PYTHON_REQUIREMENTS) and a car's first import needs no download. Keep the two in step.
+numpy==2.4.3
+pillow==13.0.0
+scipy==1.18.1
+fsb5==1.0
+soundfile==0.14.0

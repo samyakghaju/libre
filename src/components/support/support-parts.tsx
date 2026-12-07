@@ -1,0 +1,322 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui/Button";
+import { Icon, type IconName } from "@/components/ui/icons";
+import { cx } from "@/components/ui/styles";
+import { SiteSection } from "@/components/home/SitePage";
+import { withBasePath } from "@/lib/base-path";
+import type { SupportLink } from "@/lib/modder-support";
+import { getOrCreateDriverKey } from "@/lib/net/driver-key";
+import { SUPPORT_MONTHLY_URL, SUPPORT_URL } from "@/lib/site";
+import { fetchSupporterCode, fetchSupporterCredits, fetchSupportProgress, setSupporterCredit, type SupporterCode, type SupportProgress } from "@/lib/support-goal";
+import type { SupportPlacement } from "@/lib/support-placements";
+import { countSupportPress } from "@/lib/support-press";
+import { useStoreBuild } from "@/lib/use-store-build";
+import { Toggle } from "@/components/ui/Toggle";
+
+/**
+ * My own one-off tip link (Buy Me a Coffee), beside monthly support. Never in the Android app, which leaves payment
+ * links out for Google Play's rules (store-mode.ts), as the modders' buttons do.
+ */
+export function DonateButton({
+  size = "lg",
+  block,
+  variant = "primary",
+  className,
+  onClick,
+  placement,
+  children = "Donate",
+}: {
+  size?: ButtonSize;
+  block?: boolean;
+  variant?: ButtonVariant;
+  className?: string;
+  onClick?: () => void;
+  /** Where it sits, for the Donate press counter (support-press.ts) */
+  placement?: SupportPlacement;
+  /** The label in the game's language (the support page's is English) */
+  children?: React.ReactNode;
+}) {
+  const store = useStoreBuild();
+  if (store) return null;
+  return (
+    <Button
+      href={SUPPORT_URL}
+      target="_blank"
+      rel="noopener"
+      variant={variant}
+      size={size}
+      block={block}
+      icon={<Icon name="support" />}
+      className={className}
+      onClick={() => {
+        if (placement) countSupportPress(placement, "once");
+        onClick?.();
+      }}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/**
+ * Monthly support through the membership levels: the page's main action, beside the one-off donation (secondary where
+ * a screen has its own main action). Not in the Android app
+ */
+export function MonthlyButton({
+  size = "lg",
+  variant = "primary",
+  className,
+  onClick,
+  placement,
+  children = "Support monthly",
+}: {
+  size?: ButtonSize;
+  variant?: ButtonVariant;
+  className?: string;
+  onClick?: () => void;
+  /** Where it sits, for the Donate press counter (support-press.ts) */
+  placement?: SupportPlacement;
+  /** The label in the game's language (the support page's is English) */
+  children?: React.ReactNode;
+}) {
+  const store = useStoreBuild();
+  if (store) return null;
+  return (
+    <Button
+      href={SUPPORT_MONTHLY_URL}
+      target="_blank"
+      rel="noopener"
+      variant={variant}
+      size={size}
+      icon={<Icon name="support" />}
+      className={className}
+      onClick={() => {
+        if (placement) countSupportPress(placement, "monthly");
+        onClick?.();
+      }}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/** The month's total, read once per page: the badge section shows only once the supporter side answers */
+let progressRead: Promise<SupportProgress | null> | null = null;
+/** undefined while it is being read; null when the supporter side doesn't answer (switched off, or out of reach) */
+function useSupportProgress(): SupportProgress | null | undefined {
+  const [progress, setProgress] = useState<SupportProgress | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    progressRead ??= fetchSupportProgress();
+    void progressRead.then((p) => live && setProgress(p));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return progress;
+}
+
+/** What donations are for, with no amount or target: they keep the online side running */
+export function SupportGoal({ className }: { className?: string }) {
+  return (
+    <p className={cx("lc-body m-0 text-[17px] leading-relaxed text-lc-fog", className)}>
+      Donations help me keep multiplayer, online races and the lap boards running for everyone.
+    </p>
+  );
+}
+
+/**
+ * The Supporter badge's section, shown once the supporter side answers: before the webhook's secret is set, a code
+ * could be shown but never found
+ */
+export function SupporterBadgeSection() {
+  const progress = useSupportProgress();
+  if (!progress) return null;
+  return (
+    <SiteSection id="badge" title="Supporter badge">
+      <SupporterCodeBox className="max-w-[68ch]" />
+    </SiteSection>
+  );
+}
+
+/**
+ * The code to put in the Buy Me a Coffee message, so the Supporter badge finds this player's names. Asked for on a
+ * press (each code is a row on the server), with the driver key this browser posts laps with, made here if it has none
+ * yet: the badge then shows on the names this browser claims, and on every name of an account it joins.
+ */
+export function SupporterCodeBox({ className }: { className?: string }) {
+  const [state, setState] = useState<"idle" | "loading" | "failed" | SupporterCode>("idle");
+  const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const ask = () => {
+    setState("loading");
+    let key: string;
+    try {
+      key = getOrCreateDriverKey();
+    } catch {
+      setState("failed");
+      return;
+    }
+    void fetchSupporterCode(key).then((c) => setState(c ?? "failed"));
+  };
+  const copy = (code: string) => {
+    void navigator.clipboard?.writeText(code).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => undefined,
+    );
+  };
+  const done = typeof state === "object" ? state : null;
+  // Thanked by name in the credits: the switch shows the server's word once it answers
+  const credit = (next: boolean) => {
+    if (!done || saving) return;
+    setSaving(true);
+    setState({ ...done, credit: next });
+    let key: string;
+    try {
+      key = getOrCreateDriverKey();
+    } catch {
+      setState(done);
+      setSaving(false);
+      return;
+    }
+    void setSupporterCredit(key, next).then((said) => {
+      setState({ ...done, credit: said ?? done.credit });
+      setSaving(false);
+    });
+  };
+  return (
+    <div className={cx("flex flex-col gap-3", className)}>
+      <p className="lc-body m-0 text-[17px] leading-relaxed text-lc-fog">
+        Supporters get a small badge next to their name on the lap boards and driver profiles. Nothing else changes: the
+        cars, circuits and online races are the same for everyone. To get it, put your code in the message when you
+        support, from the browser you drive in.
+      </p>
+      {done ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <code className="rounded-lc-nub bg-lc-well px-3 py-2 font-mono text-[18px] tracking-wider text-lc-chalk">{done.code}</code>
+          <Button size="md" variant="secondary" icon={<Icon name={copied ? "check" : "copy"} />} onClick={() => copy(done.code)}>
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          {done.supporter ? (
+            <span className="lc-hint">{done.monthly ? "Your names have the Monthly Supporter badge. Thank you." : "Your names have the Supporter badge. Thank you."}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {done ? (
+        <div className="flex max-w-[52ch] items-center justify-between gap-4">
+          <span id="supporter-credit" className="lc-body text-[16px] text-lc-fog">
+            Thank me by name in the credits, with my driver name
+          </span>
+          <Toggle checked={done.credit} onChange={credit} hideState aria-labelledby="supporter-credit" />
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="md" variant="secondary" onClick={ask} disabled={state === "loading"}>
+            {state === "loading" ? "Getting your code" : "Show my code"}
+          </Button>
+          {state === "failed" ? <span className="lc-hint">Couldn’t get a code right now. Try again in a moment.</span> : null}
+        </div>
+      )}
+      <p className="lc-hint m-0">Forgot the code? Write to me with your driver name and I’ll add the badge by hand.</p>
+    </div>
+  );
+}
+
+/** Rendered only outside the Android app: the lines around a tip link that read wrong without one */
+export function OutsideStore({ children }: { children: React.ReactNode }) {
+  return useStoreBuild() ? null : <>{children}</>;
+}
+
+/**
+ * The header's way back into the game: secondary, so monthly support stays the page's one main action (DESIGN.md), and
+ * primary in the Android app, where the page has no payment links
+ */
+export function PlayLink() {
+  const store = useStoreBuild();
+  return (
+    <Button href={withBasePath("/play")} native variant={store ? "primary" : "secondary"} size="md" icon={<Icon name="drive" />}>
+      Play now
+    </Button>
+  );
+}
+
+/**
+ * A modder's name, linked to their page. In the Android app a name whose page is their donation page stays plain
+ * text, as on the home page's About, and so does a name with no page (Dunsfold's ACU).
+ */
+export function ModderName({
+  name,
+  url,
+  support,
+  className,
+  plainClassName = "self-start text-lc-chalk",
+}: {
+  name: string;
+  url: string;
+  support?: SupportLink;
+  /** The link's look */
+  className?: string;
+  /** The look as plain text (no underline) */
+  plainClassName?: string;
+}) {
+  const store = useStoreBuild();
+  if ((store && support && url === support.url) || !url) return <span className={plainClassName}>{name}</span>;
+  return (
+    <a href={url} target="_blank" rel="noopener" className={className}>
+      {name}
+    </a>
+  );
+}
+
+/**
+ * A picture of a modder's work; a missing file (not uploaded yet) leaves the frame empty instead of broken. Without a
+ * picture, `icon` says what they made (a tyre, a sound).
+ */
+export function ModderPicture({ src, icon, className }: { src: string | null; icon?: IconName; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className={cx("flex items-center justify-center overflow-hidden bg-lc-well text-lc-dim", className)}>
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a static export serves pictures as they are
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="size-full object-cover" />
+      ) : icon ? (
+        <Icon name={icon} size="lg" />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The supporters who asked to be thanked by name (the switch beside the code), on the support page: nothing until
+ * there is one
+ */
+export function SupporterThanks() {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void fetchSupporterCredits().then((n) => live && setNames(n));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!names.length) return null;
+  return (
+    <SiteSection id="thanks" title="Thank you">
+      <p className="lc-body m-0 max-w-[68ch] text-[17px] leading-relaxed text-lc-fog">
+        To everyone who supports Nepal Racing, and by name to those who asked:
+      </p>
+      <ul className="m-0 flex max-w-[68ch] list-none flex-wrap gap-x-5 gap-y-1.5 p-0">
+        {names.map((n) => (
+          <li key={n} className="lc-body text-[16px] text-lc-chalk">
+            {n}
+          </li>
+        ))}
+      </ul>
+    </SiteSection>
+  );
+}

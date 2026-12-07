@@ -1,0 +1,299 @@
+/**
+ * The modder's tools (scripts/mods): packaging a built circuit and a converted car, the mod.json they write, the paths
+ * they refuse before writing or deleting anything, the zip `pack` writes read back by the game's importer, every
+ * importer's shape, and the command line (`--help` everywhere, `from-car`'s paths). No converter runs here (those need
+ * Python and a source mod); each importer's own checks are its suite. `inspect` reads made-up Assetto Corsa folders as
+ * verify-ac-car.ts and verify-ac-track.ts write them: a car (its physics driven on the flat pad, a few seconds), a
+ * circuit (the circuit porter's --entries-only, skipped without uv) and folders that are neither.
+ *
+ *   npx tsx scripts/verify/verify-mod-tools.ts
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { packageCircuit } from "../mods/lib/circuit-package";
+import { packageCar } from "../mods/lib/car-package";
+import { IMPORTED_FROM, localIdFrom, packageCredit, packageIdFrom, writeManifest } from "../mods/lib/manifest-file";
+import { checkPackage, hashFolder } from "../mods/lib/package-check";
+import { zipPackage } from "../mods/lib/zip-writer";
+import { importTarget, type Importer } from "../mods/lib/importer";
+import { readZip } from "../../src/lib/mods/zip-reader";
+import { packageHash, sha256Hex } from "../../src/lib/mods/mod-manifest";
+
+let failed = 0;
+function check(name: string, ok: boolean, detail = ""): void {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(76)} ${detail}`);
+  if (!ok) failed++;
+}
+
+const tmp = mkdtempSync(join(tmpdir(), "mod-tools-"));
+const write = (path: string, text: string | Uint8Array) => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, text);
+};
+const info = { id: "jdoe.test-pack", name: "Test pack", version: "1.0.0", credit: { author: "J. Doe", license: "CC BY 4.0" } };
+
+/** A made-up Assetto Corsa car's data folder: verify-ac-car.ts's, which drives on its base */
+const AC_CAR_DATA: Record<string, string> = {
+  'car.ini': `[BASIC]\nTOTALMASS=1100\nINERTIA=1.8,1.1,4.2\n[CONTROLS]\nSTEER_LOCK=270\nSTEER_RATIO=15\n[FUEL]\nCONSUMPTION=0.003\n[FUELTANK]\nPOSITION=0,-0.15,-0.7\n[GRAPHICS]\nDRIVEREYES=0.35,0.75,-0.3\n[RIDE]\nPICKUP_FRONT_HEIGHT=-0.30\nPICKUP_REAR_HEIGHT=-0.34\n`,
+  'suspensions.ini': ['[BASIC]\nWHEELBASE=2.56\nCG_LOCATION=0.45\n[ARB]\nFRONT=60000\nREAR=30000'].concat(
+    ['FRONT', 'REAR'].map((ax, i) => `[${ax}]\nTYPE=DWB\nBASEY=-0.12\nTRACK=${1.55 + 0.03 * i}\nROD_LENGTH=0.02\nHUB_MASS=40\nSTATIC_CAMBER=${-1.5 + 0.5 * i}\nSPRING_RATE=${120000 - 20000 * i}\nPROGRESSIVE_SPRING_RATE=0\nBUMP_STOP_RATE=80000\nBUMPSTOP_UP=0.06\nBUMPSTOP_DN=0.08\nPACKER_RANGE=0.09\nDAMP_BUMP=4000\nDAMP_FAST_BUMP=2000\nDAMP_FAST_BUMPTHRESHOLD=0.08\nDAMP_REBOUND=6000\nDAMP_FAST_REBOUND=3000\nDAMP_FAST_REBOUNDTHRESHOLD=0.1\nWBCAR_TOP_FRONT=0.30, 0.17, 0.10\nWBCAR_TOP_REAR=0.30, 0.17, -0.10\nWBCAR_BOTTOM_FRONT=0.38, -0.12, 0.10\nWBCAR_BOTTOM_REAR=0.38, -0.12, -0.15\nWBTYRE_TOP=0.10, 0.18, 0.0\nWBTYRE_BOTTOM=0.06, -0.12, 0.0\nWBCAR_STEER=0.38, -0.10, ${i ? -0.12 : 0.12}\nWBTYRE_STEER=0.06, -0.10, ${i ? -0.12 : 0.12}`),
+  ).join('\n'),
+  'tyres.ini': `[HEADER]\nVERSION=10\n[COMPOUND_DEFAULT]\nINDEX=0\n${['FRONT', 'REAR'].map((ax, i) => `[${ax}]\nNAME=Slick\nSHORT_NAME=S\nWIDTH=${0.25 + 0.03 * i}\nRADIUS=0.31\nRIM_RADIUS=0.23\nANGULAR_INERTIA=1.2\nDAMP=500\nRATE=280000\nDY_REF=${1.4 - 0.02 * i}\nDX_REF=1.45\nFZ0=3000\nLS_EXPY=0.85\nLS_EXPX=0.88\nFLEX_GAIN=0.02\nFRICTION_LIMIT_ANGLE=8\nXMU=0.25\nPRESSURE_STATIC=24\nPRESSURE_SPRING_GAIN=4000\nPRESSURE_FLEX_GAIN=0.3\nPRESSURE_RR_GAIN=0.5\nPRESSURE_D_GAIN=0.004\nPRESSURE_IDEAL=30\nCAMBER_GAIN=0.15\nDCAMBER_0=1.2\nDCAMBER_1=-12\nRELAXATION_LENGTH=0.08\nROLLING_RESISTANCE_0=12\nROLLING_RESISTANCE_1=0.0004\nROLLING_RESISTANCE_SLIP=3000\nSPEED_SENSITIVITY=0.003\nCX_MULT=1.05\nFALLOFF_LEVEL=0.85\nFALLOFF_SPEED=3\nCOMBINED_FACTOR=2\nBRAKE_DX_MOD=0.05\nWEAR_CURVE=(0=100|10=99|30=96|60=90)\n[THERMAL_${ax}]\nPERFORMANCE_CURVE=(0=0.8|60=0.95|85=1|100=1|130=0.9)`).join('\n')}\n`,
+  'engine.ini': `[ENGINE_DATA]\nALTITUDE_SENSITIVITY=0.1\nINERTIA=0.15\nLIMITER=8500\nLIMITER_HZ=30\nMINIMUM=1000\n[COAST_REF]\nRPM=8000\nTORQUE=100\n[TURBO_0]\nLAG_DN=0.99\nLAG_UP=0.997\nMAX_BOOST=0.8\nWASTEGATE=0.8\nDISPLAY_MAX_BOOST=1\nREFERENCE_RPM=5000\nGAMMA=2\n`,
+  'power.lut': '0|0\n1000|150\n3000|250\n5000|330\n7000|350\n8500|320\n',
+  'drivetrain.ini': `[TRACTION]\nTYPE=RWD\n[GEARS]\nCOUNT=5\nGEAR_R=-3.0\nGEAR_1=2.8\nGEAR_2=2.0\nGEAR_3=1.55\nGEAR_4=1.25\nGEAR_5=1.05\nFINAL=3.9\n[DIFFERENTIAL]\nPOWER=0.4\nCOAST=0.3\nPRELOAD=50\n[GEARBOX]\nCHANGE_UP_TIME=150\nCHANGE_DN_TIME=180\nAUTO_CUTOFF_TIME=150\nINERTIA=0.02\n[CLUTCH]\nMAX_TORQUE=800\n[AUTOCLUTCH]\nMIN_RPM=1500\nMAX_RPM=2500\n[DOWNSHIFT_PROFILE]\nPOINT_0=20\nPOINT_1=150\nPOINT_2=300\n[AUTOBLIP]\nLEVEL=0.6\nPOINT_0=30\n[AUTO_SHIFTER]\nUP=8200\nDOWN=5000\n`,
+  'brakes.ini': '[DATA]\nMAX_TORQUE=2600\nFRONT_SHARE=0.62\nHANDBRAKE_TORQUE=0\nADJUST_STEP=1\n',
+  'aero.ini': '[WING_0]\nNAME=BODY\nCHORD=1\nSPAN=1.4\nPOSITION=0,0,0\nLUT_AOA_CL=(-10=-0.1|0=0.1|10=0.2)\nCL_GAIN=1\nLUT_AOA_CD=(-10=0.35|0=0.32|10=0.35)\nCD_GAIN=1\nANGLE=0\n[WING_1]\nNAME=Rear Wing\nCHORD=0.4\nSPAN=1.6\nPOSITION=0,0.6,-2.0\nLUT_AOA_CL=(-5=0|0=0.3|10=0.8|15=0.9)\nLUT_AOA_CD=(-5=0.02|0=0.05|10=0.12|15=0.2)\nCL_GAIN=1\nCD_GAIN=1\nANGLE=8\nYAW_CL_GAIN=-0.2\n',
+  'electronics.ini': '[ABS]\nSLIP_RATIO_LIMIT=0.12\nPRESENT=0\nRATE_HZ=50\n[TRACTION_CONTROL]\nSLIP_RATIO_LIMIT=0.1\nPRESENT=0\nRATE_HZ=100\nMIN_SPEED_KMH=20\n',
+  'setup.ini': '[PRESSURE_LF]\nMIN=20\nMAX=34\n[CAMBER_LF]\nMIN=-3.0\nMAX=0\n',
+  'colliders.ini': '[COLLIDER_0]\nCENTRE=0,-0.25,0.1\nSIZE=1.9,0.1,3.8\n',
+};
+
+// --- Ids and credits ---
+check("a local id is made from any name", localIdFrom("Monza 1966 (Full Course)!") === "monza-1966-full", localIdFrom("Monza 1966 (Full Course)!"));
+check("a package id from an author and a name", packageIdFrom("J. Doe", "Monza '66") === "j-doe.monza-66", packageIdFrom("J. Doe", "Monza '66"));
+{
+  // Two mods of one circuit (ks_barcelona, fn_barcelona): the same author and name, and a package each
+  const modsOut = join(tmp, "ids", "mods");
+  const src = { author: "Kunos Simulazioni", name: "Barcelona", credit: packageCredit({ author: "Kunos Simulazioni" }) };
+  const imported = (folder: string) => {
+    const t = importTarget({ out: modsOut }, { ...src, folder: join(tmp, "ids", folder) });
+    writeManifest(t.packageDir, { format: 1, id: t.info.id, name: t.info.name, version: "1.0.0", credit: t.info.credit } as never, t.info.importedFrom);
+    return t.info.id;
+  };
+  const ks = imported("ks_barcelona");
+  check("a package keeps the name of the folder it was imported from", readFileSync(join(modsOut, ks, IMPORTED_FROM), "utf8").trim() === "ks_barcelona");
+  check("the same folder again: the same package", imported("ks_barcelona") === ks, ks);
+  const fn = imported("fn_barcelona");
+  check("another folder, the same author and name: a package of its own, by the folder's name", ks === "kunos-simulazion.barcelona" && fn === "kunos-simulazion.fn_barcelona", `${ks} ${fn}`);
+  check("... and a third that cuts to that id too: numbered", importTarget({ out: modsOut }, { ...src, folder: join(tmp, "ids", "x", "fn_barcelona_") }).info.id === "kunos-simulazion.fn_barcelona-2");
+  mkdirSync(join(modsOut, "j-doe.ring"), { recursive: true });
+  check("a package from before packages kept their folder: taken as the mod's own", importTarget({ out: modsOut }, { ...src, author: "J. Doe", name: "Ring", folder: "ring2" }).info.id === "j-doe.ring");
+  check("--package: as given", importTarget({ out: modsOut, package: "kunos-simulazion.barcelona" }, { ...src, folder: "fn_barcelona" }).info.id === "kunos-simulazion.barcelona");
+}
+const credit = packageCredit({ author: "A", license: "GPL-2.0", url: "http://insecure.example", licenseUrl: "https://licence.example" });
+check("a credit keeps https links only, and needs an author and a licence", !credit.url && credit.licenseUrl === "https://licence.example" && packageCredit({}).author === "Unknown");
+
+// --- A built circuit as a package ---
+const build = join(tmp, "build", "modimport_ring");
+const trackData = {
+  metadata: { name: "Ring", mesh: { url: "/tracks/modimport_ring/modimport_ring.glb", scenery: ["/tracks/modimport_ring/scenery/trees.glb"], road: "Road" } },
+  samples: Array.from({ length: 12 }, (_, i) => ({ s: i })),
+};
+write(join(build, "track_data.json"), JSON.stringify(trackData));
+write(join(build, "modimport_ring.glb"), "glb");
+write(join(build, "scenery", "trees.glb"), "trees");
+write(join(build, "modimport_ring.ktx2.abc.glb"), "hosted variant");
+write(
+  join(build, "circuit.json"),
+  JSON.stringify({ id: "modimport_ring", name: "Test Ring", layout: "Full", country: "Nowhere", city: "Somewhere", lengthM: 3210.4, turns: 12, direction: "clockwise", credit: { author: "J. Doe", license: "CC BY 4.0" } }),
+);
+const pkgDir = join(tmp, "mods", info.id);
+const circuit = packageCircuit({ builtId: "modimport_ring", buildDir: build, packageDir: pkgDir, info, localId: "ring" });
+check("a built circuit becomes a package that passes the game's checks", circuit.checked.ok, circuit.checked.problems.join("; "));
+check("it is named mod:<package>/<circuit>", circuit.contentId === "mod:jdoe.test-pack/ring");
+const packaged = JSON.parse(readFileSync(join(pkgDir, "ring", "track_data.json"), "utf8"));
+check("its model and scenery are named by their paths in the package", packaged.metadata.mesh.url === "ring/modimport_ring.glb" && packaged.metadata.mesh.scenery[0] === "ring/scenery/trees.glb");
+check("only the files the track data names are copied", circuit.skipped.join() === "modimport_ring.ktx2.abc.glb" && !readdirSync(join(pkgDir, "ring")).some((f) => f.includes("ktx2")));
+const manifest = JSON.parse(readFileSync(join(pkgDir, "mod.json"), "utf8"));
+check("mod.json lists it, its length rounded, its credit the package's", manifest.tracks?.[0]?.lengthM === 3210 && manifest.tracks[0].credit === undefined);
+let refused = false;
+try {
+  write(join(build, "track_data.json"), JSON.stringify({ ...trackData, metadata: { mesh: { url: "/tracks/another/another.glb" } } }));
+  packageCircuit({ builtId: "modimport_ring", buildDir: build, packageDir: join(tmp, "mods", "jdoe.other"), info: { ...info, id: "jdoe.other" }, localId: "ring" });
+} catch {
+  refused = true;
+}
+check("a circuit naming another circuit's files is refused", refused);
+
+// --- Paths the packagers refuse, before anything is written or deleted ---
+const refuses = (f: () => unknown, re: RegExp): string | true => {
+  try {
+    f();
+    return "not refused";
+  } catch (err) {
+    return re.test((err as Error).message) || (err as Error).message;
+  }
+};
+write(join(build, "track_data.json"), JSON.stringify(trackData));
+const ringOpts = { builtId: "modimport_ring", buildDir: build, packageDir: pkgDir, info, localId: "ring" };
+const intact = () => existsSync(join(pkgDir, "mod.json")) && existsSync(join(pkgDir, "ring", "track_data.json"));
+const asCheck = (name: string, r: string | true, extra = true) => check(name, r === true && extra, r === true ? "" : r);
+asCheck("a circuit id that is no id (..) is refused, and nothing is deleted", refuses(() => packageCircuit({ ...ringOpts, localId: ".." }), /not an id/), intact());
+write(join(build, "track_data.json"), JSON.stringify({ ...trackData, metadata: { mesh: { url: "/tracks/modimport_ring/../../secret.glb" } } }));
+asCheck("track data naming a file outside the build (..) is refused", refuses(() => packageCircuit(ringOpts), /not a path a package may use/), intact());
+write(join(tmp, "outside.glb"), "someone else's");
+write(join(build, "track_data.json"), JSON.stringify({ ...trackData, metadata: { mesh: { url: "/tracks/modimport_ring/linked.glb" } } }));
+symlinkSync(join(tmp, "outside.glb"), join(build, "linked.glb"));
+asCheck("a file the track data names that is a symbolic link is refused", refuses(() => packageCircuit(ringOpts), /symbolic link/), intact());
+write(join(build, "track_data.json"), JSON.stringify(trackData));
+write(join(tmp, "LICENSE.txt"), "CC BY 4.0");
+asCheck("an extra file going outside the package is refused", refuses(() => packageCircuit({ ...ringOpts, extraFiles: [{ from: join(tmp, "LICENSE.txt"), to: "../escape.txt" }] }), /not a path a package may use/), intact() && !existsSync(join(tmp, "mods", "escape.txt")));
+symlinkSync(join(tmp, "LICENSE.txt"), join(tmp, "linked-licence.txt"));
+asCheck("an extra file that is a symbolic link is refused", refuses(() => packageCircuit({ ...ringOpts, extraFiles: [{ from: join(tmp, "linked-licence.txt"), to: "ring/LICENSE.txt" }] }), /symbolic link/));
+const ok2 = packageCircuit({ ...ringOpts, removeBuild: true, credit: { author: "J. Doe", license: "unknown", note: "For personal use only: the author's permission is needed to share it" } });
+const ownData = JSON.parse(readFileSync(join(pkgDir, "ring", "track_data.json"), "utf8"));
+check("the track data's own credit is the circuit's in the package", ok2.checked.ok && ownData.metadata.credit.license === "unknown" && ownData.metadata.author === "J. Doe (unknown)");
+check("a build outside public/tracks/ is never removed", existsSync(join(build, "track_data.json")));
+packageCircuit(ringOpts);
+
+// --- A converted car as a package, in the same package ---
+const carSrc = join(tmp, "car");
+write(join(carSrc, "gt-x.glb"), "glb");
+write(join(carSrc, "thumb.webp"), "webp");
+write(join(carSrc, "skins", "red", "paint.png"), "png");
+write(join(carSrc, "skins", "red", "notes.psd"), "photoshop");
+write(join(carSrc, "audio", "engine_ext_on_4000.ogg"), "ogg");
+const car = packageCar({
+  packageDir: pkgDir,
+  info,
+  car: { localId: "gt-x", title: "GT X", sub: "A test GT", badge: "GT X", classId: "gt3", year: 2024, base: "amg-gt3", physicsPatch: { config: { chassis: { totalMassKg: 1300 } } } },
+  model: join(carSrc, "gt-x.glb"),
+  thumb: join(carSrc, "thumb.webp"),
+  paint: { id: "factory", name: "Factory", swatch: ["#111111", "#eeeeee"] },
+  skins: [{ id: "red", name: "Red", swatch: ["#cc0000", "#111111"], dir: join(carSrc, "skins", "red") }],
+  sound: { dir: join(carSrc, "audio"), limiterRpm: 7400 },
+});
+check("a converted car joins the package, which still passes the checks", car.checked.ok, car.checked.problems.join("; "));
+const withCar = JSON.parse(readFileSync(join(pkgDir, "mod.json"), "utf8"));
+check("the package now holds the circuit and the car", withCar.tracks?.length === 1 && withCar.cars?.length === 1);
+check("its physics patch is a physics file on its base model", withCar.cars[0].physics?.base === "amg-gt3" && withCar.cars[0].physics.file === "cars/gt-x/physics.json");
+check("a livery file a package can't carry is left out", car.skipped.some((s) => s.endsWith("notes.psd")));
+const bad = packageCar({
+  packageDir: join(tmp, "mods", "jdoe.bad-car"),
+  info: { ...info, id: "jdoe.bad-car" },
+  car: { localId: "bad", title: "Bad", sub: "A bad car", badge: "B", classId: "gt3", year: 2024, base: "amg-gt3", physicsPatch: { config: { chassis: { totalMassKg: -5 } } } },
+  model: join(carSrc, "gt-x.glb"),
+  paint: { id: "factory", name: "Factory", swatch: ["#111111", "#eeeeee"] },
+  sound: { car: "amg-gt3" },
+});
+check("a car whose physics patch the game refuses fails the checks, by its path", !bad.checked.ok && bad.checked.problems.some((p) => /totalMassKg/.test(p)), bad.checked.problems.join("; "));
+const carOpts = {
+  packageDir: pkgDir,
+  info,
+  car: { localId: "gt-x", title: "GT X", sub: "A test GT", badge: "GT X", classId: "gt3" as const, year: 2024, base: "amg-gt3" },
+  model: join(carSrc, "gt-x.glb"),
+  paint: { id: "factory", name: "Factory", swatch: ["#111111", "#eeeeee"] as [string, string] },
+  sound: { car: "amg-gt3" },
+};
+const carIntact = () => existsSync(join(pkgDir, "cars", "gt-x", "gt-x.glb"));
+asCheck("a car id that is no id (../..) is refused, and nothing is deleted", refuses(() => packageCar({ ...carOpts, car: { ...carOpts.car, localId: "../.." } }), /not an id/), carIntact());
+asCheck("a livery id that is no id is refused", refuses(() => packageCar({ ...carOpts, skins: [{ id: "../red", name: "Red", swatch: ["#cc0000", "#111111"], dir: join(carSrc, "skins", "red") }] }), /not an id/), carIntact());
+asCheck("an extra file going outside the package is refused", refuses(() => packageCar({ ...carOpts, extraFiles: [{ from: join(tmp, "LICENSE.txt"), to: "cars/../../escape.txt" }] }), /not a path a package may use/), carIntact());
+write(join(carSrc, "skins", "blue", "paint.png"), "png");
+symlinkSync(join(tmp, "outside.glb"), join(carSrc, "skins", "blue", "linked.png"));
+asCheck("a livery folder holding a symbolic link is refused", refuses(() => packageCar({ ...carOpts, skins: [{ id: "blue", name: "Blue", swatch: ["#0000cc", "#111111"], dir: join(carSrc, "skins", "blue") }] }), /symbolic link/), carIntact());
+
+// --- pack: the zip the game's importer reads ---
+void (async () => {
+  const c = checkPackage(pkgDir);
+  const zip = zipPackage(pkgDir, c.files);
+  const entries = await readZip(zip);
+  const hashes: Record<string, string> = {};
+  for (const e of entries) hashes[e.path] = await sha256Hex(await e.read());
+  check("the packed zip reads back whole, with the folder's content hash", (await packageHash(hashes)) === (await hashFolder(pkgDir, c.files)) && entries.length === c.files.length);
+
+  // --- Importers: each file one, with what `npm run mod -- import` shows ---
+  const dir = join(__dirname, "..", "mods", "importers");
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
+    const imp = ((await import(pathToFileURL(join(dir, f)).href)) as { default?: Importer }).default;
+    check(`importer ${f}: a summary, a usage and a run`, !!imp && typeof imp.summary === "string" && imp.summary.length > 10 && typeof imp.usage === "string" && typeof imp.run === "function");
+  }
+
+  // --- The command line ---
+  const repo = join(__dirname, "..", "..");
+  const tool = (...args: string[]) => spawnSync(process.execPath, ["--disable-warning=THREE_CJS_DEPRECATED", "--import", "tsx", join(repo, "scripts", "mods", "mod-tool.ts"), ...args], { cwd: repo, encoding: "utf8" });
+  for (const args of [["--help"], ["-h"], [], ["index", "--help"], ["check", "--help"], ["pack", "-h"], ["catalogue", "--help"], ["from-circuit", "--help"], ["from-car", "--help"], ["inspect", "--help"]]) {
+    const r = tool(...args);
+    check(`mod-tool ${args.join(" ") || "(no command)"}: its usage, exit 0`, r.status === 0 && /Usage|npm run mod/.test(r.stdout), `exit ${r.status} ${r.stderr.trim().split("\n").pop() ?? ""}`);
+  }
+  check("`index --help` writes no index in a folder named --help", !existsSync(join(repo, "--help")));
+  const help = tool("import", "blender-track", "--help");
+  check("an importer's --help lists --keep-build as it is", help.status === 0 && /--keep-build +keep the converter's working files/.test(help.stdout));
+  const fromCircuitHelp = tool("from-circuit", "--help");
+  check("from-circuit's usage has no --keep-build (it never removes a build)", !/--keep-build/.test(fromCircuitHelp.stdout));
+  check("an unknown command: the usage, exit 1", tool("no-such-command").status === 1);
+  // from-car: every path in the spec is the spec's, extra files too
+  const specDir = join(tmp, "spec");
+  write(join(specDir, "LICENSE-CC-BY-4.0.txt"), "CC BY 4.0");
+  write(join(specDir, "spec.json"), JSON.stringify({ ...carOpts, packageDir: "../spec-pkg", car: { ...carOpts.car, localId: "spec-car" }, model: "../car/gt-x.glb", extraFiles: [{ from: "LICENSE-CC-BY-4.0.txt", to: "cars/spec-car/LICENSE-CC-BY-4.0.txt" }] }));
+  const fromCar = tool("from-car", join(specDir, "spec.json"));
+  check("from-car: the spec's extra files are found beside the spec", fromCar.status === 0 && existsSync(join(tmp, "spec-pkg", "cars", "spec-car", "LICENSE-CC-BY-4.0.txt")), (fromCar.stdout + fromCar.stderr).trim().split("\n").pop());
+
+  // --- inspect: whether an Assetto Corsa folder will convert, reading it only ---
+  const uv = spawnSync("uv", ["--version"], { encoding: "utf8" });
+  const uvHere = !uv.error && uv.status === 0;
+  const inspected = (dir: string) => {
+    const r = tool("inspect", dir);
+    const text = `${r.stdout}${r.stderr}`;
+    return { code: r.status, text, last: text.split(/\r?\n/).filter((l) => /^(done|failed):/.test(l)).pop() ?? text.trim().split("\n").pop() ?? "" };
+  };
+  /** Every file under a folder with its size: what inspect must leave as it found it */
+  const listing = (dir: string): string =>
+    existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => `${join(e.parentPath, e.name)}${e.isFile() ? `:${statSync(join(e.parentPath, e.name)).size}` : "/"}`).sort().join("\n") : "";
+  // The circuits built in public/tracks/ named for what is inspected here, or for the porter's reading of a mod (another
+  // import may be building others there meanwhile)
+  const builtTracks = join(repo, "public", "tracks");
+  const ours = () => (existsSync(builtTracks) ? readdirSync(builtTracks).filter((d) => /modimport_entry|testring|test_addon/i.test(d)).sort().join() : "");
+  const tracksBefore = ours();
+  const acRoot = join(tmp, "ac");
+  // A car: its data unpacked, ui_car.json naming it a GT3, a plain model and two liveries
+  const acCar = join(acRoot, "cars", "test_gt");
+  for (const [f, text] of Object.entries(AC_CAR_DATA)) write(join(acCar, "data", f), text);
+  write(join(acCar, "ui", "ui_car.json"), JSON.stringify({ name: "Test GT", class: "race", tags: ["gt3", "rwd"], year: 2019, author: "J. Doe", specs: { acceleration: "4.1s 0-100", topspeed: "260 km/h" } }));
+  write(join(acCar, "test_gt.kn5"), "sc6969 the model");
+  for (const skin of ["red", "blue"]) write(join(acCar, "skins", skin, "preview.jpg"), "jpg");
+  const carBefore = listing(acCar);
+  const car1 = inspected(acCar);
+  check("inspect, a car: it converts on the base its class chooses, exit 0", car1.code === 0 && /^done: test_gt converts: Test GT on .*amg-gt3/.test(car1.last), car1.last);
+  check("... saying what its physics carry, what they leave out, and the drive", /physics: \d+ of the car's values carried onto amg-gt3, \d+ not/.test(car1.text) && /driven on a flat pad: 0–100 km\/h in [\d.]+ s \(ui_car.json says "4.1s 0-100"\)/.test(car1.text) && /2 liveries/.test(car1.last) && /no bank in sfx/.test(car1.text), car1.text.split("\n").filter((l) => /physics:|driven/.test(l)).join(" | "));
+  check("... and leaves the folder as it found it", listing(acCar) === carBefore);
+  // lods.ini naming a model the folder hasn't got, and no other: an incomplete install
+  const noModel = join(acRoot, "cars", "test_nomodel");
+  for (const [f, text] of Object.entries(AC_CAR_DATA)) write(join(noModel, "data", f), text);
+  write(join(noModel, "data", "lods.ini"), "[LOD_0]\nFILE=body.kn5\n");
+  const car2 = inspected(noModel);
+  check("inspect, a car whose model isn't there: it won't convert, saying why, exit 1", car2.code === 1 && /^failed: test_nomodel won't convert: lods\.ini names body\.kn5/.test(car2.last), car2.last);
+  // Neither a car nor a circuit
+  const skinPack = join(acRoot, "cars", "test_skins");
+  write(join(skinPack, "skins", "red", "livery.png"), "png");
+  const pack1 = inspected(skinPack);
+  check("inspect, a skin pack: not a car, in the car reader's words, exit 1", pack1.code === 1 && /won't convert: this folder holds only liveries \(skins\/\)/.test(pack1.last), pack1.last);
+  const notes = join(acRoot, "notes");
+  write(join(notes, "readme.txt"), "nothing here");
+  const other = inspected(notes);
+  check("inspect, a folder that is neither: it says so, exit 1", other.code === 1 && /neither an Assetto Corsa car .* nor a circuit .*: it holds readme\.txt/.test(other.last), other.last);
+  if (!uvHere) console.log("SKIP  inspect, a circuit: no uv on this machine (the circuit porter runs on it)");
+  else {
+    // A circuit (verify-ac-track.ts's test ring): its own model, an AI lane, ui_track.json; a helicopter its models.ini places
+    const ring = join(acRoot, "tracks", "testring");
+    write(join(ring, "testring.kn5"), "sc6969");
+    write(join(ring, "heli.kn5"), "sc6969");
+    write(join(ring, "ai", "fast_lane.ai"), "lane");
+    write(join(ring, "models.ini"), "[MODEL_0]\nFILE=testring.kn5\n\n[MODEL_1]\nFILE=heli.kn5\nPOSITION=10,50,0\n");
+    write(join(ring, "ui", "ui_track.json"), JSON.stringify({ name: "Test Ring", country: "UK", city: "Somewhere", pitboxes: "18", length: "3.2 km", author: "J. Doe" }));
+    write(join(ring, "readme.txt"), "Please do not upload this track anywhere without my permission.\n");
+    const ringBefore = listing(ring);
+    const track = inspected(ring);
+    check("inspect, a circuit: it will convert, exit 0", track.code === 0 && /^done: testring will convert: 1 of 1 layout \(Test Ring: Full circuit\)/.test(track.last), track.last);
+    check("... each value read or GUESSED, the models left out and why, the one placed, its lane", /read +name +Test Ring/.test(track.text) && /GUESSED +baseAltitudeM/.test(track.text) && /placed: heli\.kn5 — by models\.ini/.test(track.text) && /AI lane: has its own lane file, ai\/fast_lane\.ai/.test(track.text), track.text.split("\n").filter((l) => /left out|AI lane/.test(l)).join(" | "));
+    check("... and its licence: personal use, as its readme asks", /FOR PERSONAL USE ONLY/.test(track.text));
+    check("... and leaves the folder as it found it", listing(ring) === ringBefore);
+    // An add-on for a circuit installed separately: a layout's settings and no models
+    const addon = join(acRoot, "tracks", "test_addon");
+    write(join(addon, "gp", "data", "cameras.ini"), "[CAMERA_0]\n");
+    const add = inspected(addon);
+    check("inspect, an add-on for a circuit installed separately: it won't convert, in the porter's words", add.code === 1 && /won't convert: "test_addon" is not a whole circuit/.test(add.last), add.last);
+  }
+  check("inspect writes no circuit into public/tracks", ours() === tracksBefore, ours());
+
+  rmSync(tmp, { recursive: true, force: true });
+  if (failed) {
+    console.log(`\n${failed} check(s) failed`);
+    process.exit(1);
+  }
+  console.log("\nAll mod tool checks passed");
+})();

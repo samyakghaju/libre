@@ -1,0 +1,260 @@
+/*
+ * Copyright 2019 Google Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import groovy.xml.MarkupBuilder
+
+plugins {
+    id 'com.android.application'
+}
+
+def twaManifest = [
+    applicationId: 'org.librecorsa.app',
+    hostName: 'librecorsa.org', // The domain being opened in the TWA.
+    launchUrl: '/play', // The start path for the TWA. Must be relative to the domain.
+    name: 'Nepal Racing', // The application name.
+    launcherName: 'Nepal Racing', // The name shown on the Android Launcher.
+    themeColor: '#060B1D', // The color used for the status bar.
+    themeColorDark: '#060B1D', // The color used for the dark status bar.
+    navigationColor: '#060B1D', // The color used for the navigation bar.
+    navigationColorDark: '#060B1D', // The color used for the dark navbar.
+    navigationDividerColor: '#060B1D', // The navbar divider color.
+    navigationDividerColorDark: '#060B1D', // The dark navbar divider color.
+    backgroundColor: '#060B1D', // The color used for the splash screen background.
+    enableNotifications: false, // Set to true to enable notification delegation.
+    // Every shortcut must include the following fields:
+    // - name: String that will show up in the shortcut.
+    // - short_name: Shorter string used if |name| is too long.
+    // - url: Absolute URL to launch the app with (e.g 'https://librecorsa.org/create'). The
+    //   launcher hands it to LauncherActivity as the intent data, which opens it in the TWA.
+    // - icon: Name of the resource in the drawable folder to use as an icon, or a full resource
+    //   reference such as '@mipmap/ic_launcher'.
+    // Only pages that exist: the game reads no `mode` parameter, so there is no deep link into a
+    // weekly challenge or online lobby; the home page holds the lap time boards and the challenge.
+    shortcuts: [
+        [name: 'Drive', short_name: 'Drive', url: 'https://librecorsa.org/play', icon: '@mipmap/ic_launcher'],
+        [name: 'Weekly & Boards', short_name: 'Boards', url: 'https://librecorsa.org/', icon: '@mipmap/ic_launcher'],
+    ],
+    // The duration of fade out animation in milliseconds to be played when removing splash screen.
+    splashScreenFadeOutDuration: 300,
+    generatorApp: 'bubblewrap-cli', // Application that generated the Android Project
+    // The fallback strategy for when Trusted Web Activity is not available. Possible values are
+    // 'customtabs' and 'webview'.
+    fallbackType: 'customtabs',
+    enableSiteSettingsShortcut: 'true',
+    orientation: 'landscape',
+]
+
+android {
+    compileSdkVersion 36
+    namespace "org.librecorsa.app"
+    // Optional tag-driven version overrides for CI releases; local builds keep the defaults below.
+    def releaseVersionName = System.getenv('LIBRECORSA_ANDROID_VERSION_NAME')
+    def releaseVersionCodeRaw = System.getenv('LIBRECORSA_ANDROID_VERSION_CODE')
+    def resolvedVersionName = (releaseVersionName != null && !releaseVersionName.trim().isEmpty())
+        ? releaseVersionName.trim()
+        : "0.2.0"
+    def resolvedVersionCode = 2
+    if (releaseVersionCodeRaw != null && !releaseVersionCodeRaw.trim().isEmpty()) {
+        def parsed = releaseVersionCodeRaw.trim()
+        if (!parsed.isInteger() || parsed.toInteger() < 1) {
+            throw new GradleException("LIBRECORSA_ANDROID_VERSION_CODE must be a positive integer")
+        }
+        resolvedVersionCode = parsed.toInteger()
+    }
+    defaultConfig {
+        applicationId "org.librecorsa.app"
+        minSdkVersion 24
+        targetSdkVersion 36
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+
+        // The name for the application
+        resValue "string", "appName", twaManifest.name
+
+        // The name for the application on the Android Launcher
+        resValue "string", "launcherName", twaManifest.launcherName
+
+        // The URL that will be used when launching the TWA from the Android Launcher
+        def launchUrl = "https://" + twaManifest.hostName + twaManifest.launchUrl
+        resValue "string", "launchUrl", launchUrl
+
+        
+
+        
+            // The URL the Web Manifest for the Progressive Web App that the TWA points to. This
+            // is used by Chrome OS and Meta Quest to open the Web version of the PWA instead of
+            // the TWA, as it will probably give a better user experience for non-mobile devices.
+            resValue "string", "webManifestUrl", 'https://librecorsa.org/manifest.webmanifest'
+        
+
+        
+            // This is used by Meta Quest.
+            resValue "string", "fullScopeUrl", 'https://librecorsa.org/'
+        
+
+        
+
+        // The hostname is used when building the intent-filter, so the TWA is able to
+        // handle Intents to open host url of the application.
+        resValue "string", "hostName", twaManifest.hostName
+
+        // This attribute sets the status bar color for the TWA. It can be either set here or in
+        // `res/values/colors.xml`. Setting in both places is an error and the app will not
+        // compile. If not set, the status bar color defaults to #FFFFFF - white.
+        resValue "color", "colorPrimary", twaManifest.themeColor
+
+        // This attribute sets the dark status bar color for the TWA. It can be either set here or in
+        // `res/values/colors.xml`. Setting in both places is an error and the app will not
+        // compile. If not set, the status bar color defaults to #000000 - white.
+        resValue "color", "colorPrimaryDark", twaManifest.themeColorDark
+
+        // This attribute sets the navigation bar color for the TWA. It can be either set here or
+        // in `res/values/colors.xml`. Setting in both places is an error and the app will not
+        // compile. If not set, the navigation bar color defaults to #FFFFFF - white.
+        resValue "color", "navigationColor", twaManifest.navigationColor
+
+        // This attribute sets the dark navigation bar color for the TWA. It can be either set here
+        // or in `res/values/colors.xml`. Setting in both places is an error and the app will not
+        // compile. If not set, the navigation bar color defaults to #000000 - black.
+        resValue "color", "navigationColorDark", twaManifest.navigationColorDark
+
+        // This attribute sets the navbar divider color for the TWA. It can be either 
+        // set here or in `res/values/colors.xml`. Setting in both places is an error and the app 
+        // will not compile. If not set, the divider color defaults to #00000000 - transparent.
+        resValue "color", "navigationDividerColor", twaManifest.navigationDividerColor
+
+        // This attribute sets the dark navbar divider color for the TWA. It can be either 
+        // set here or in `res/values/colors.xml`. Setting in both places is an error and the 
+        //app will not compile. If not set, the divider color defaults to #000000 - black.
+        resValue "color", "navigationDividerColorDark", twaManifest.navigationDividerColorDark
+
+        // Sets the color for the background used for the splash screen when launching the
+        // Trusted Web Activity.
+        resValue "color", "backgroundColor", twaManifest.backgroundColor
+
+        // Defines a provider authority for the Splash Screen
+        resValue "string", "providerAuthority", twaManifest.applicationId + '.fileprovider'
+
+        // The enableNotification resource is used to enable or disable the
+        // TrustedWebActivityService, by changing the android:enabled and android:exported
+        // attributes
+        resValue "bool", "enableNotification", twaManifest.enableNotifications.toString()
+
+        twaManifest.shortcuts.eachWithIndex { shortcut, index ->
+            resValue "string", "shortcut_name_$index", "$shortcut.name"
+            resValue "string", "shortcut_short_name_$index", "$shortcut.short_name"
+        }
+
+        // The splashScreenFadeOutDuration resource is used to set the duration of fade out animation in milliseconds
+        // to be played when removing splash screen. The default is 0 (no animation).
+        resValue "integer", "splashScreenFadeOutDuration", twaManifest.splashScreenFadeOutDuration.toString()
+
+        resValue "string", "generatorApp", twaManifest.generatorApp
+
+        resValue "string", "fallbackType", twaManifest.fallbackType
+
+        resValue "bool", "enableSiteSettingsShortcut", twaManifest.enableSiteSettingsShortcut
+        resValue "string", "orientation", twaManifest.orientation
+
+        
+    }
+    // Optional release signing, read from the environment so no secret lives in the repository.
+    // With all four variables set, assembleRelease / bundleRelease produce a signed APK / AAB; with
+    // any of them unset the release build is left unsigned (as before) and still succeeds.
+    def releaseKeystore = System.getenv('LIBRECORSA_ANDROID_KEYSTORE')
+    def releaseKeystorePassword = System.getenv('LIBRECORSA_ANDROID_KEYSTORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('LIBRECORSA_ANDROID_KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('LIBRECORSA_ANDROID_KEY_PASSWORD')
+    def releaseSigningAvailable = [releaseKeystore, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword]
+        .every { it != null && !it.trim().isEmpty() }
+    if (releaseSigningAvailable && !file(releaseKeystore).isFile()) {
+        throw new GradleException("LIBRECORSA_ANDROID_KEYSTORE does not point to a keystore file")
+    }
+
+    signingConfigs {
+        if (releaseSigningAvailable) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            if (releaseSigningAvailable) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lintOptions {
+        checkReleaseBuilds false
+    }
+}
+
+task generateShorcutsFile {
+    assert twaManifest.shortcuts.size() < 5, "You can have at most 4 shortcuts."
+    twaManifest.shortcuts.eachWithIndex { s, i ->
+        assert s.name != null, 'Missing `name` in shortcut #' + i
+        assert s.short_name != null, 'Missing `short_name` in shortcut #' + i
+        assert s.url != null, 'Missing `icon` in shortcut #' + i
+        assert s.icon != null, 'Missing `url` in shortcut #' + i
+    }
+
+    def shortcutsFile = new File("$projectDir/src/main/res/xml", "shortcuts.xml")
+
+    def xmlWriter = new StringWriter()
+    def xmlMarkup = new MarkupBuilder(new IndentPrinter(xmlWriter, "    ", true))
+
+    xmlMarkup
+        .'shortcuts'('xmlns:android': 'http://schemas.android.com/apk/res/android') {
+            twaManifest.shortcuts.eachWithIndex { s, i ->
+                'shortcut'(
+                        'android:shortcutId': 'shortcut' + i,
+                        'android:enabled': 'true',
+                        'android:icon': s.icon.startsWith('@') ? s.icon : '@drawable/' + s.icon,
+                        'android:shortcutShortLabel': '@string/shortcut_short_name_' + i,
+                        'android:shortcutLongLabel': '@string/shortcut_name_' + i) {
+                    'intent'(
+                            'android:action': 'android.intent.action.MAIN',
+                            'android:targetPackage': twaManifest.applicationId,
+                            'android:targetClass': twaManifest.applicationId + '.LauncherActivity',
+                            'android:data': s.url)
+                    'categories'('android:name': 'android.intent.category.LAUNCHER')
+                }
+            }
+        }
+    shortcutsFile.text = xmlWriter.toString() + '\n'
+}
+
+preBuild.dependsOn(generateShorcutsFile)
+
+repositories {
+    
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    
+        implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.7.4'
+    
+}

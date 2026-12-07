@@ -1,0 +1,11 @@
+# Built by `npm run build`
+dist/
+.astro/
+.wrangler/
+# Written by scripts/sync-docs.mjs from ../docs, ../public/branding and ../src/app
+src/content/docs/
+src/assets/brand/
+public/files/
+public/favicon.svg
+public/apple-touch-icon.png
+public/opengraph-image.jpg

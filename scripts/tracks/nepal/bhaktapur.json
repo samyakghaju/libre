@@ -1,0 +1,117 @@
+{
+  "id": "nepal_bhaktapur",
+  "name": "Bhaktapur Heritage Circuit",
+  "layout": "Old town loop",
+  "city": "Bhaktapur",
+  "baseAltitudeM": 1400,
+  "roadWidthM": 12,
+  "profile": "car",
+  "description": "A lap round Bhaktapur's old town: from Siddha Pokhari out to Kamal Binayak and back along the Hanumante valley roads below the Durbar Square.",
+  "waypoints": [
+    [
+      27.6745,
+      85.4215
+    ],
+    [
+      27.6768,
+      85.4383
+    ],
+    [
+      27.67,
+      85.435
+    ],
+    [
+      27.6676,
+      85.425
+    ]
+  ],
+  "country": "Nepal",
+  "landmarks": [
+    {
+      "name": "Siddha Pokhari",
+      "lat": 27.672,
+      "lon": 85.4204
+    },
+    {
+      "name": "Kamal Binayak",
+      "lat": 27.6768,
+      "lon": 85.4383
+    },
+    {
+      "name": "Suryabinayak",
+      "lat": 27.6676,
+      "lon": 85.4034
+    },
+    {
+      "name": "Durbar Square",
+      "lat": 27.6722,
+      "lon": 85.4279
+    },
+    {
+      "name": "Chyamasingh",
+      "lat": 27.6731658,
+      "lon": 85.4390362
+    },
+    {
+      "name": "Liwali",
+      "lat": 27.6704793,
+      "lon": 85.4403432
+    },
+    {
+      "name": "Byasi",
+      "lat": 27.674929,
+      "lon": 85.430147
+    },
+    {
+      "name": "Jagati",
+      "lat": 27.6665372,
+      "lon": 85.4365207
+    },
+    {
+      "name": "Nyatapola",
+      "lat": 27.6714098,
+      "lon": 85.4293725
+    },
+    {
+      "name": "Dattatreya Square",
+      "lat": 12.9915291,
+      "lon": 77.5707558
+    },
+    {
+      "name": "Sallaghari",
+      "lat": 27.673265,
+      "lon": 85.4073497
+    },
+    {
+      "name": "Kamalbinayak",
+      "lat": 27.6787681,
+      "lon": 85.442723
+    },
+    {
+      "name": "Bhaktapur Hospital",
+      "lat": 27.6720774,
+      "lon": 85.4220862
+    },
+    {
+      "name": "Hanumante River",
+      "lat": 27.6686733,
+      "lon": 85.4177593
+    },
+    {
+      "name": "Tathali",
+      "lat": 27.6654025,
+      "lon": 85.4671825
+    },
+    {
+      "name": "Thimi",
+      "lat": 27.6732593,
+      "lon": 85.3864013
+    },
+    {
+      "name": "Khauma",
+      "lat": 27.6727601,
+      "lon": 85.4263434
+    }
+  ],
+  "route": "routes/bhaktapur.geojson"
+}

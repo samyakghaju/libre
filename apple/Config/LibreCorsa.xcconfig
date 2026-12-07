@@ -1,0 +1,9 @@
+// The app's identity and version, shared by its Debug and Release builds. CI overrides the version on the command
+// line (CURRENT_PROJECT_VERSION, MARKETING_VERSION); a gitignored Local.xcconfig beside this file can set
+// DEVELOPMENT_TEAM to sign on this Mac (apple/README.md).
+
+PRODUCT_BUNDLE_IDENTIFIER = org.librecorsa.app
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"

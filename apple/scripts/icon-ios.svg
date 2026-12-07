@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <!-- The App Store and iOS icon: the Nepal Racing badge full bleed (iOS rounds the corners), drawn from
+       public/branding/librecorsa-mark.svg. Rendered by scripts/make-icons.swift. -->
+  <defs>
+    <linearGradient id="badge" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1A1E2B"/><stop offset="1" stop-color="#07080C"/></linearGradient>
+    <linearGradient id="volt" x1="30" y1="24" x2="96" y2="102" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#E2FF4D"/><stop offset="1" stop-color="#A6E000"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#badge)"/>
+  <rect width="128" height="128" fill="url(#sheen)"/>
+  <path d="M94 112L112 94" stroke="#CCFF00" stroke-width="4.5" stroke-linecap="round"/>
+  <g transform="translate(-5 2)">
+    <g transform="translate(13 0) skewX(-12)">
+      <path d="M32 26H48V84H96V100H38Q32 100 32 94Z" fill="url(#volt)"/>
+      <path d="M92.32 44.14A20 20 0 1 0 92.32 69.86" stroke="#F5F7FA" stroke-width="12" fill="none"/>
+      <path d="M73.53 76.7A20 20 0 0 1 57.3 53.53" stroke="#FF2A3C" stroke-width="12" stroke-dasharray="5.2 4.2" fill="none"/>
+      <path d="M101 42H112" stroke="#00E5FF" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M104 51H110" stroke="#00E5FF" stroke-width="3" stroke-opacity="0.45" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

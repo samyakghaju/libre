@@ -1,0 +1,94 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Next.js build output
+/.next/
+/out/
+/build/
+
+# TypeScript & caches
+*.tsbuildinfo
+next-env.d.ts
+
+# Local env files
+.env*.local
+# The key the hosted models are sealed with (docs/HOSTED-CONTENT.md), when kept in a file
+/.content-key
+
+# Verification / debug artifacts
+/artifacts/
+*.log
+.DS_Store
+Thumbs.db
+.claude/
+.impeccable/
+.local/
+AGENTS.md
+CLAUDE.md
+
+# Python bytecode & local asset build pipelines
+__pycache__/
+/scripts/lc26/
+/scripts/gt3/
+/scripts/rwanda-2026/
+# RISE Motordrome's Blender build, which carries the circuit's design data: kept with the hosted circuit, off git
+/scripts/tracks/rwanda-official/
+# The circuit converters are tracked; where the mod sources sit on your machine is not
+/scripts/tracks/sources.local.json
+/scripts/tracks/*.bak*
+
+# Force-feedback helper, compiled on first `npm run ffb`
+/scripts/ffb-bridge/bin/
+
+# Offline launcher builds (npm run launcher:build), and the Windows resources a build makes for a moment
+/launcher/dist/
+/launcher/rsrc_*.syso
+
+# Local notes & scratch dumps
+HANDOFF.md
+HANDOFF-*.md
+acevo_physics_strings.txt
+
+# Wrangler local state and local-only settings (DEV_ORIGINS, a TURN key for testing)
+.wrangler/
+.dev.vars
+
+# Private scratch reports (audits, assessments, research)
+AUDIT-*.md
+AUDIT-*.jpg
+DEVTO-*.md
+PORT-ASSESSMENT-*.md
+UI-RESEARCH-*.md
+/docs/ai/
+/scripts/__*
+
+# Hosted-only cars and circuits: served on librecorsa.org from the librecorsa-assets R2 bucket
+# (npm run upload-hosted), never committed. The repository carries no car and no circuit
+# (src/lib/hosted-content.ts); `npm run fetch-dev-content` puts RISE Motordrome, the LC26 and the LC25 here for the scripts
+/public/tracks/*
+!/public/tracks/index.json
+/public/cars/*
+/public/gt3/
+# The LC26's first engine bank (src/lib/sim/lc26-audio.ts) and its car pictures, hosted with the car
+/public/lc26/
+# The soundtrack (src/lib/audio/music-catalog.ts): hosted like the circuits, never committed
+/public/music/
+# Mod packages a developer tries in a clone (docs/modding.md, npm run mod -- index)
+/public/mods/
+# Sources the mod importers download (npm run mod -- import <name> --fetch …)
+/scripts/mods/.cache/
+# Free fonts the dash bake fetches (scripts/dash/bake-simhub-dash.ts)
+/scripts/dash/.cache/
+
+# F1 2026 local reference datasets & headless Blender audit outputs
+/reference_data/
+/artifacts/
+*.blend1
+
+# The launcher's import folder when it runs in a clone (go run . in launcher/)
+/launcher/import/
+
+# Renders of cars wearing their livery templates (scripts/cars/build-livery-templates.ts checks), for review only
+/docs/livery-templates/_checks/

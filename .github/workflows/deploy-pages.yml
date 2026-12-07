@@ -1,0 +1,172 @@
+name: Deploy to librecorsa.org
+
+# The game is served by Cloudflare at https://librecorsa.org (wrangler.jsonc). The old GitHub Pages address,
+# https://khazp.github.io/librecorsa/, keeps a redirect page (cloudflare/old-site-redirect.html) so old links,
+# bookmarks and articles still land on the game, with the player's saved data carried over.
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "deploy"
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Hosted on librecorsa.org, not in the checkout: most suites drive on RISE Motordrome. If the site can't be
+      # reached (a deploy that would fix it must still go out), those suites skip and the step's warning says why
+      - name: Fetch RISE Motordrome, the LC26 and the LC25
+        run: npm run fetch-dev-content
+        continue-on-error: true
+        env:
+          # Opens the sealed models (docs/HOSTED-CONTENT.md); without it (a fork's pull request) they're left out
+          LIBRECORSA_CONTENT_KEY: ${{ secrets.LIBRECORSA_CONTENT_KEY }}
+
+      - name: Verify suites
+        run: npm run verify
+
+      # The offline launcher (launcher/, Go standard library only): its server, mods index and browser lookup
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: launcher/go.mod
+
+      - name: Launcher tests
+        working-directory: launcher
+        run: go vet ./... && go test -race ./...
+
+  cloudflare:
+    runs-on: ubuntu-latest
+    needs: test
+    environment:
+      name: production
+      url: https://librecorsa.org
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # A car GLB in public/ ships meshopt-compressed. A checkout carries none (every car is hosted, and goes up to R2
+      # compressed: npm run upload-hosted), so this has nothing to do unless one is added.
+      - name: Compress models for the download
+        run: |
+          node scripts/cars/compress-car-glb.mjs --all
+
+      - name: Build static export
+        env:
+          NEXT_PUBLIC_BASE_PATH: ""
+          # The online side served by this site's Worker (cloudflare/api): room codes, relay servers, lap boards
+          NEXT_PUBLIC_ONLINE_API: "/api"
+          # List every car and circuit: the ones not in the repository are served from R2 (src/lib/hosted-content.ts)
+          NEXT_PUBLIC_HOSTED_CONTENT: "1"
+          # The build's commit, in a meta tag the anonymous usage totals read (the first seven digits; src/app/layout.tsx)
+          NEXT_PUBLIC_BUILD: ${{ github.sha }}
+          # The key the hosted models on R2 are sealed with (docs/HOSTED-CONTENT.md): the game opens them with it
+          LIBRECORSA_CONTENT_KEY: ${{ secrets.LIBRECORSA_CONTENT_KEY }}
+        run: npm run build
+
+      # Cloudflare's asset store takes files up to 25 MiB. Bigger ones (large circuit GLBs) go to the
+      # librecorsa-assets R2 bucket under the same path, and cloudflare/worker.js serves them from there.
+      - name: Move files over 25 MiB to R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          find out -type f -size +26214400c | while read -r f; do
+            key="${f#out/}"
+            case "$f" in *.glb) type=model/gltf-binary ;; *) type=$(file -b --mime-type "$f") ;; esac
+            echo "R2: $key ($(stat -c %s "$f") bytes, $type)"
+            npx wrangler r2 object put "librecorsa-assets/$key" --file "$f" --content-type "$type" --remote < /dev/null
+            rm "$f"
+          done
+
+      # GLBs are sent brotli-encoded with no Content-Length: each one the asset store serves gets its full size in an
+      # X-File-Size header, for the loading screen's progress (cloudflare/worker.js does the same for the R2 files)
+      - name: Add the GLB sizes to _headers
+        run: node scripts/site/glb-size-headers.mjs out
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          # The lap boards' tables first (cloudflare/migrations; nothing to do when they are up to date), then the
+          # player accounts' (cloudflare/migrations-accounts). The token needs D1 edit rights as well as Workers'.
+          # A busy database turns queries away for a few seconds at a time ("D1 DB is overloaded", code 7429), the
+          # check for new migrations too: each is tried again, so a deploy that would ease the load still goes out
+          apply() {
+            for try in $(seq 1 30); do
+              npx wrangler d1 migrations apply "$1" --remote && return 0
+              echo "::warning::$1 migrations not applied (try $try of 30), trying again in 5 s"
+              sleep 5
+            done
+            return 1
+          }
+          apply librecorsa-board
+          apply librecorsa-accounts
+          npx wrangler deploy
+          npx wrangler deploy -c cloudflare/www/wrangler.jsonc
+
+  redirect:
+    runs-on: ubuntu-latest
+    needs: cloudflare
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build the redirect page
+        run: |
+          mkdir _site
+          cp cloudflare/old-site-redirect.html _site/index.html
+          cp cloudflare/old-site-redirect.html _site/404.html
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./_site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+        with:
+          # Pages can stay queued for several minutes even with a valid artifact; avoid failing at the
+          # default 10-minute action timeout while waiting for the deployment slot.
+          timeout: "1800000"

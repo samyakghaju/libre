@@ -1,0 +1,64 @@
+{
+  "about": "Cases both force-feedback bridges must answer alike: npm run ffb (bridge-core.ts, checked by scripts/verify/verify-ffb-bridge.ts) and the desktop app's relay (launcher/ffbrelay.go, checked by ffbrelay_test.go)",
+  "origins": [
+    { "raw": "https://librecorsa.org/", "want": "https://librecorsa.org" },
+    { "raw": " HTTPS://LibreCorsa.org ", "want": "https://librecorsa.org" },
+    { "raw": "\"https://librecorsa.org\"", "want": "https://librecorsa.org" },
+    { "raw": "'https://librecorsa.org/'", "want": "https://librecorsa.org" },
+    { "raw": "librecorsa.org", "want": "https://librecorsa.org" },
+    { "raw": "https://librecorsa.org/play?x=1", "want": "https://librecorsa.org" },
+    { "raw": "https://librecorsa.org:443", "want": "https://librecorsa.org" },
+    { "raw": "http://librecorsa.org:80/", "want": "http://librecorsa.org" },
+    { "raw": "http://192.168.1.20:3000/", "want": "http://192.168.1.20:3000" },
+    { "raw": "http://[::1]:3000", "want": "http://[::1]:3000" },
+    { "raw": "", "want": null },
+    { "raw": "ftp://librecorsa.org", "want": null },
+    { "raw": "https://", "want": null }
+  ],
+  "allowList": [
+    { "raw": "https://librecorsa.org/, https://LIBRECORSA.org;http://10.0.0.5:3000/ \"ftp://x\"", "origins": ["https://librecorsa.org", "http://10.0.0.5:3000"], "rejected": ["\"ftp://x\""] },
+    { "raw": "", "origins": [], "rejected": [] }
+  ],
+  "allowed": [
+    { "allow": "https://librecorsa.org/", "origin": "https://librecorsa.org", "want": true },
+    { "allow": "", "origin": "http://127.0.0.1:47826", "want": true },
+    { "allow": "", "origin": "http://localhost:3000", "want": true },
+    { "allow": "", "origin": "http://[::1]:3000", "want": true },
+    { "allow": "", "origin": "https://librecorsa.org", "want": false },
+    { "allow": "https://librecorsa.org/", "origin": "https://evil.example", "want": false },
+    { "allow": "https://librecorsa.org/", "origin": "https://librecorsa.org.evil.example", "want": false },
+    { "allow": "https://librecorsa.org/", "origin": "", "want": false },
+    { "allow": "https://librecorsa.org/", "origin": "null", "want": false }
+  ],
+  "codes": [
+    { "status": { "ok": true, "device": "SIMAGIC Alpha EVO Wheelbase", "axes": 1, "error": null }, "code": "driving" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": null }, "code": "waiting" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "Opening the wheel" }, "code": "opening" },
+    { "status": { "ok": false, "device": "X", "axes": 0, "error": "No device took a force-feedback effect (X: Acquire failed (0x800700AA))." }, "code": "busy", "busyWording": true },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "another program has the wheel's force feedback (close the other sim, then restart the bridge)" }, "code": "busy", "busyWording": true },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "No force-feedback wheel found (is it switched on and plugged in?)" }, "code": "noWheel" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "No force-feedback device matches \"R9\" (run with --list)" }, "code": "noWheel" },
+    { "status": { "ok": false, "device": "X", "axes": 0, "error": "No device took a force-feedback effect (X: CreateEffect (constant force) failed (0x80040201))." }, "code": "refused" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "Lost the wheel (unplugged, or another program took its force feedback); retrying" }, "code": "lost" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "Telemetry only: no force feedback through the bridge" }, "code": "telemetryOnly" },
+    { "status": { "ok": false, "device": null, "axes": 0, "error": "The bridge's wheel helper stopped" }, "code": "stopped" }
+  ],
+  "notes": [
+    { "line": "The wheel refused SetProperty(autocentre) (0x800700AA); carrying on. If the rim pulls to the centre by itself, turn the centring spring off in the wheel's own software", "optional": true },
+    { "line": "The wheel refused SetProperty(gain) (0x800700AA); carrying on", "optional": true },
+    { "line": "Driving SIMAGIC Alpha EVO Wheelbase at 500 Hz, output cap 100%. Ctrl+C to stop.", "optional": false }
+  ],
+  "lines": [
+    { "msg": { "t": "f", "f": 0.5, "k": 0, "a": 0.2 }, "line": "F 0.5000 0.000 0.200" },
+    { "msg": { "t": "f", "f": -0.25, "k": 0.35, "a": 0.2, "s": [0.1, -0.2] }, "line": "F -0.2500 0.350 0.200 0.1000 -0.2000" },
+    { "msg": { "t": "f", "f": 1.2345, "k": 1, "a": 1 }, "line": "F 1.2345 1.000 1.000" },
+    { "msg": { "t": "f", "f": "x", "k": "x", "a": null, "s": [] }, "line": "F 0.0000 0.000 0.000" },
+    { "msg": { "t": "f", "f": 0, "s": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1] }, "line": "F 0.0000 0.000 0.000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000 0.1000" },
+    { "msg": { "t": "test", "inv": true }, "line": "T -1" },
+    { "msg": { "t": "test" }, "line": "T 1" },
+    { "msg": { "t": "test", "inv": "yes" }, "line": "T 1" },
+    { "msg": { "t": "tel", "port": 20777, "d": {} }, "line": null },
+    { "msg": "F 1", "line": null },
+    { "msg": null, "line": null }
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "id": "nepal_kathmandu",
+  "name": "Kathmandu Street Circuit",
+  "layout": "Tundikhel loop",
+  "city": "Kathmandu",
+  "baseAltitudeM": 1340,
+  "roadWidthM": 12,
+  "profile": "foot",
+  "description": "A street circuit through the heart of Kathmandu: down Kantipath past Ratna Park and Tundikhel, round Bhadrakali and Maitighar, and back north past Putalisadak and Narayanhiti.",
+  "waypoints": [
+    [
+      27.709,
+      85.316
+    ],
+    [
+      27.7062,
+      85.3151
+    ],
+    [
+      27.6994,
+      85.3164
+    ],
+    [
+      27.6945,
+      85.3203
+    ],
+    [
+      27.7074,
+      85.3224
+    ],
+    [
+      27.7149,
+      85.3181
+    ]
+  ],
+  "country": "Nepal",
+  "landmarks": [
+    {
+      "name": "Jamal",
+      "lat": 27.709,
+      "lon": 85.316
+    },
+    {
+      "name": "Ratna Park",
+      "lat": 27.7062,
+      "lon": 85.3151
+    },
+    {
+      "name": "Bhadrakali",
+      "lat": 27.6994,
+      "lon": 85.3168
+    },
+    {
+      "name": "Maitighar",
+      "lat": 27.6945,
+      "lon": 85.3204
+    },
+    {
+      "name": "Putalisadak",
+      "lat": 27.7074,
+      "lon": 85.3224
+    },
+    {
+      "name": "Narayanhiti",
+      "lat": 27.7149,
+      "lon": 85.3181
+    },
+    {
+      "name": "Thapathali",
+      "lat": 27.6915948,
+      "lon": 85.3201449
+    },
+    {
+      "name": "Babarmahal",
+      "lat": 27.6932347,
+      "lon": 85.3247236
+    },
+    {
+      "name": "Singha Durbar",
+      "lat": 27.6971779,
+      "lon": 85.3247876
+    },
+    {
+      "name": "Kamaladi",
+      "lat": 27.7081621,
+      "lon": 85.3214208
+    },
+    {
+      "name": "Dillibazar",
+      "lat": 27.7071738,
+      "lon": 85.3281879
+    },
+    {
+      "name": "Hattisar",
+      "lat": 27.7121205,
+      "lon": 85.3221141
+    },
+    {
+      "name": "Durbar Marg",
+      "lat": 27.7070691,
+      "lon": 85.3165195
+    },
+    {
+      "name": "Tundikhel",
+      "lat": 27.8650467,
+      "lon": 83.5493193
+    },
+    {
+      "name": "Sundhara",
+      "lat": 27.700077,
+      "lon": 85.3129846
+    },
+    {
+      "name": "Shahid Gate",
+      "lat": 27.6995892,
+      "lon": 85.3149733
+    },
+    {
+      "name": "Bagbazar",
+      "lat": 27.7050761,
+      "lon": 85.3219016
+    },
+    {
+      "name": "Rani Pokhari",
+      "lat": 27.7078169,
+      "lon": 85.3157876
+    },
+    {
+      "name": "Anamnagar",
+      "lat": 27.692849,
+      "lon": 85.3284387
+    },
+    {
+      "name": "Tripureshwor",
+      "lat": 27.6926021,
+      "lon": 85.3145333
+    },
+    {
+      "name": "Naxal",
+      "lat": 27.7126782,
+      "lon": 85.3287033
+    },
+    {
+      "name": "Kalikasthan",
+      "lat": 27.7028771,
+      "lon": 85.3262885
+    }
+  ],
+  "route": "routes/kathmandu.geojson"
+}

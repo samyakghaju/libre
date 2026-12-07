@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged with the keys Xcode generates from the INFOPLIST_KEY_* build settings (project.pbxproj) -->
+<plist version="1.0">
+<dict>
+	<!-- HTTPS, WebRTC and the system's own crypto only: exempt from export compliance documentation -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- The game reads pads through the Gamepad API (WebKit's GameController bridge) -->
+	<key>GCSupportsControllerUserInteraction</key>
+	<true/>
+	<key>GCSupportedGameControllers</key>
+	<array>
+		<dict>
+			<key>ProfileName</key>
+			<string>ExtendedGamepad</string>
+		</dict>
+	</array>
+	<!-- Game Mode: iOS and iPadOS 18, macOS 14 -->
+	<key>GCSupportsGameMode</key>
+	<true/>
+	<key>LSSupportsGameMode</key>
+	<true/>
+	<!-- One game at a time: a second window would run a second simulation -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+</dict>
+</plist>

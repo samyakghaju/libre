@@ -1,0 +1,7 @@
+# The store build of the game (npm run apple:web), copied into the app at build time
+/build/
+# Signing on this Mac (DEVELOPMENT_TEAM); CI passes its own
+/Config/Local.xcconfig
+xcuserdata/
+*.xcuserstate
+DerivedData/

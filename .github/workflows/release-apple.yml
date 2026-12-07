@@ -1,0 +1,188 @@
+name: Release Apple
+
+# The App Store apps (apple/): one Xcode target for iPhone, iPad and Mac that runs the game's App Store build
+# (apple/build-web.mjs) in a web view. A tag apple-v<version> archives both platforms and uploads them to App Store
+# Connect, where they land in TestFlight; submitting them for review is done there, by hand. A manual run archives and
+# exports both without uploading, unless asked to, which checks the signing setup (apple/README.md).
+#
+# Signing is Xcode's automatic signing with the App Store Connect team API key the notarisation already uses
+# (APPLE_TEAM_ID, APPLE_API_KEY_P8, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID): xcodebuild fetches the profiles and signs with
+# cloud-managed certificates. The key needs the App Manager role (or Admin) for that.
+
+on:
+  push:
+    tags:
+      - "apple-v*"
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the builds to App Store Connect (TestFlight)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Game export (App Store build)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/apple-v* ]]; then
+            version="${GITHUB_REF_NAME#apple-v}"
+          else
+            version="$(sed -n 's/^MARKETING_VERSION = //p' apple/Config/LibreCorsa.xcconfig)"
+          fi
+          # App Store versions are one to three integers
+          if ! [[ "$version" =~ ^[0-9]{1,4}(\.[0-9]{1,4}){0,2}$ ]]; then
+            echo "::error::$version is not an App Store version (MAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "App version $version"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # As the site ships them (deploy-pages.yml): any car GLB in public/ meshopt-compressed (a checkout carries none)
+      - name: Compress models
+        run: node scripts/cars/compress-car-glb.mjs --all
+
+      - name: Build the App Store export
+        env:
+          NEXT_PUBLIC_BUILD: ${{ github.sha }}
+          # The key the hosted models are sealed with (docs/HOSTED-CONTENT.md): the app opens the hosted ones it fetches
+          LIBRECORSA_CONTENT_KEY: ${{ secrets.LIBRECORSA_CONTENT_KEY }}
+        run: npm run apple:web
+
+      - name: Pack the export
+        run: tar -cf apple-web.tar -C apple/build web
+
+      - name: Upload the export
+        uses: actions/upload-artifact@v7
+        with:
+          name: apple-web
+          path: apple-web.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  archive:
+    name: Archive (${{ matrix.platform }})
+    needs: web
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            destination: generic/platform=iOS
+          - platform: macos
+            destination: generic/platform=macOS
+    env:
+      VERSION: ${{ needs.web.outputs.version }}
+      # Unique per upload: App Store Connect refuses a build number it has seen for the version
+      BUILD_NUMBER: ${{ github.run_number }}
+      UPLOAD: ${{ github.event_name == 'push' || inputs.upload }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download the export
+        uses: actions/download-artifact@v8
+        with:
+          name: apple-web
+
+      - name: Unpack the export
+        run: mkdir -p apple/build && tar -xf apple-web.tar -C apple/build && rm apple-web.tar
+
+      - name: Check the signing secrets
+        id: secrets
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          missing=""
+          for name in APPLE_TEAM_ID APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Apple secrets missing:$missing (apple/README.md: Uploading from CI)"
+            exit 1
+          fi
+          (umask 077 && printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc-api-key.p8")
+          xcodebuild -version
+
+      - name: Archive
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        working-directory: apple
+        run: |
+          xcodebuild archive \
+            -project LibreCorsa.xcodeproj \
+            -scheme Nepal Racing \
+            -configuration Release \
+            -destination "${{ matrix.destination }}" \
+            -archivePath "$RUNNER_TEMP/LibreCorsa-${{ matrix.platform }}.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc-api-key.p8" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      # An upload goes to App Store Connect; otherwise the signed .ipa or .pkg is kept for a day, to look at
+      - name: Export${{ env.UPLOAD == 'true' && ' and upload' || '' }}
+        shell: bash
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        working-directory: apple
+        run: |
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          cp Config/ExportOptions.plist "$options"
+          if [ "$UPLOAD" != "true" ]; then plutil -replace destination -string export "$options"; fi
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/LibreCorsa-${{ matrix.platform }}.xcarchive" \
+            -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/export-${{ matrix.platform }}" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc-api-key.p8" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
+          ls -l "$RUNNER_TEMP/export-${{ matrix.platform }}"
+
+      - name: Keep the build (no upload)
+        if: env.UPLOAD != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: apple-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/export-${{ matrix.platform }}/*.ipa
+            ${{ runner.temp }}/export-${{ matrix.platform }}/*.pkg
+          retention-days: 1
+
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-api-key.p8"

@@ -1,0 +1,118 @@
+import type { Metadata } from "next";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import Link from "next/link";
+import { CatalogueCredit } from "@/components/home/CatalogueCredit";
+import { HostedOnlyPage } from "@/components/home/HostedOnlyPage";
+import { LEAD, READ, SiteIntro, SitePage, SiteSection, TEXT_LINK } from "@/components/home/SitePage";
+import { withBasePath } from "@/lib/base-path";
+import { CAR_CLASSES, CARS, carThumbUrl, type CarDefinition } from "@/lib/cars/car-registry";
+import { REPO_CAR_IDS } from "@/lib/hosted-content";
+import { homeQualityText } from "@/lib/home/quality";
+import { carModelSource } from "@/lib/model-source";
+import { DOCS_CONTROLS_URL, SITE_NAME } from "@/lib/site";
+
+// Every listed car as a page that reads without any script, for search engines and anyone without the game running:
+// the home page's Cars section says the same only once the page runs. Built from the same list as the game's menus
+// (preview cars are left out), so it changes with every car added.
+
+const GROUPS = CAR_CLASSES.map((k) => ({ k, cars: CARS.filter((c) => c.classId === k.id).sort((a, b) => b.year - a.year) })).filter(
+  (g) => g.cars.length > 0,
+);
+const DESCRIPTION = `All ${CARS.length} cars in ${SITE_NAME}, the free racing sim that runs in your browser: ${GROUPS.map((g) => g.k.title).join(", ")}, with who made each model.`;
+
+export const metadata: Metadata = {
+  title: "Cars",
+  description: DESCRIPTION,
+  alternates: { canonical: "/cars" },
+  openGraph: { type: "website", url: "/cars", siteName: SITE_NAME, title: `Cars | ${SITE_NAME}`, description: DESCRIPTION, locale: "en_US" },
+  twitter: { card: "summary_large_image", title: `Cars | ${SITE_NAME}`, description: DESCRIPTION },
+};
+
+/** The car's picture, or null when this copy has none (a repository car would keep its own in git, and there are none now; hosted cars' come from the asset bucket) */
+function thumbOf(c: CarDefinition): string | null {
+  const url = carThumbUrl(c.id);
+  if (REPO_CAR_IDS.has(c.id) && !existsSync(join(process.cwd(), "public", url))) return null;
+  return withBasePath(url);
+}
+
+export default function CarsPage() {
+  // A copy that lists no car (a clone without the hosted content) says where they are
+  if (CARS.length === 0) return <HostedOnlyPage missing="cars" />;
+  const grade = homeQualityText().cars;
+  return (
+    <SitePage>
+      <SiteIntro title={`Every car in ${SITE_NAME}`}>
+        <p className={LEAD}>
+          {CARS.length} cars in {GROUPS.length} classes, all free to drive in your browser with a keyboard, controller, touch
+          screen or wheel. Each one says whose 3D model it is and whether its physics are its own.
+        </p>
+        <p className={READ}>
+          {GROUPS.map((g, i) => (
+            <span key={g.k.id}>
+              {i > 0 ? " · " : null}
+              <a href={`#${g.k.id}`} className={TEXT_LINK}>
+                {g.k.title}
+              </a>
+            </span>
+          ))}
+        </p>
+      </SiteIntro>
+
+      {GROUPS.map(({ k, cars }) => (
+        <SiteSection key={k.id} id={k.id} title={k.title}>
+          <p className={READ}>{k.sub}</p>
+          <ul className="m-0 flex list-none flex-col p-0">
+            {cars.map((c) => {
+              const thumb = thumbOf(c);
+              const g = grade[c.quality];
+              return (
+                <li key={c.id} id={c.id} className="flex scroll-mt-6 gap-5 border-t border-lc-line py-6 last:border-b max-sm:flex-col">
+                  {thumb ? (
+                    // A plain img: the static export has no image optimiser
+                    <img
+                      src={thumb}
+                      alt={`${c.title}, ${c.year}`}
+                      width={480}
+                      height={270}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-auto w-60 shrink-0 self-start rounded-lc-row bg-lc-carbon object-contain max-sm:w-full"
+                    />
+                  ) : null}
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <h3 className="lc-h3 m-0 text-lc-chalk">{c.title}</h3>
+                    <p className="lc-hint m-0 text-[14px]">{c.sub.includes(String(c.year)) ? c.sub : `${c.year} · ${c.sub}`}</p>
+                    <p className="lc-body m-0 max-w-[68ch] text-[15px] leading-[1.55]">
+                      <span className="font-semibold text-lc-chalk">{g.filterLabel}.</span> {g.description}
+                    </p>
+                    <CatalogueCredit label="Model" source={carModelSource(c)} />
+                    <a href={withBasePath(`/play?car=${encodeURIComponent(c.id)}`)} className={`self-start text-[15px] ${TEXT_LINK}`}>
+                      Drive the {c.title}
+                    </a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </SiteSection>
+      ))}
+
+      <SiteSection id="more" title="More">
+        <p className={READ}>
+          <Link href="/circuits" className={TEXT_LINK}>
+            Every circuit
+          </Link>
+          {" · "}
+          <a href={DOCS_CONTROLS_URL} className={TEXT_LINK}>
+            Controls
+          </a>
+          {" · "}
+          <Link href="/about" className={TEXT_LINK}>
+            About {SITE_NAME}
+          </Link>
+        </p>
+      </SiteSection>
+    </SitePage>
+  );
+}
